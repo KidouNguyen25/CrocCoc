@@ -1,3 +1,4 @@
+import { describeTransferError } from '../utils/transferErrors.ts'
 import { useRef, useState } from 'react'
 import type { TransferUpdate } from '../transfer.ts'
 import { isRunning } from '../transfer.ts'
@@ -75,7 +76,7 @@ export function ReceivePanel({
         setErrorMsg('')
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể chọn thư mục nhận.')
+      setErrorMsg(describeTransferError(err, 'Không thể chọn thư mục nhận.'))
     }
   }
 
@@ -101,7 +102,7 @@ export function ReceivePanel({
       setCode('') // Do not retain the secret passphrase in the input field
       if (isMock) setFeedback('Đã nhận diện mã mẫu. Không có tệp nào được tải xuống.')
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể bắt đầu phiên nhận.')
+      setErrorMsg(describeTransferError(err, 'Không thể bắt đầu phiên nhận.'))
     }
   }
 

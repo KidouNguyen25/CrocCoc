@@ -1,3 +1,4 @@
+import { describeTransferError } from '../utils/transferErrors.ts'
 import { useEffect, useState, useRef } from 'react'
 import type { TransferUpdate } from '../transfer.ts'
 import { isRunning } from '../transfer.ts'
@@ -129,7 +130,7 @@ export function SendPanel({
         })),
       )
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể chọn đường dẫn.')
+      setErrorMsg(describeTransferError(err, 'Không thể chọn đường dẫn.'))
     }
   }
 
@@ -180,7 +181,7 @@ export function SendPanel({
     try {
       await onStartSend(paths)
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể bắt đầu phiên gửi.')
+      setErrorMsg(describeTransferError(err, 'Không thể bắt đầu phiên gửi.'))
     }
   }
 

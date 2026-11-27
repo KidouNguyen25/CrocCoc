@@ -1,3 +1,4 @@
+import { describeTransferError } from './utils/transferErrors.ts'
 import { useEffect, useState, useRef, useMemo } from 'react'
 import { getDesktopClient, resolveRuntimeMode } from './adapters/wailsTransfer.ts'
 import { createMockTransferClient } from './mockTransfer.ts'
@@ -155,7 +156,7 @@ export function App() {
           setCrocInfo(info)
           setRuntimeReady(info.available)
           if (!info.available) {
-            setHostTitle(info.message ? `Ứng dụng desktop · ${info.message}` : 'Ứng dụng desktop · Chưa phát hiện Croc')
+            setHostTitle(info.message ? `Ứng dụng desktop · ${describeTransferError(info.message, 'Chưa phát hiện Croc')}` : 'Ứng dụng desktop · Chưa phát hiện Croc')
           } else if (info.relayLabel) {
             setHostTitle(`Ứng dụng desktop (Wails IPC) · ${info.relayLabel}`)
           }
@@ -364,7 +365,7 @@ export function App() {
       void probeSnapshot(transferID, false)
     } catch (err) {
       trackerRef.current.failStart()
-      setAppError(err instanceof Error ? err.message : fallbackError)
+      setAppError(describeTransferError(err, fallbackError))
       throw err
     } finally {
       startInFlight.current = false
@@ -411,7 +412,7 @@ export function App() {
       const accepted = await clientRef.current.cancelTransfer(id)
       if (!accepted) issue = 'Backend không chấp nhận yêu cầu hủy phiên.'
     } catch (err) {
-      issue = err instanceof Error ? err.message : 'Không thể hủy phiên.'
+      issue = describeTransferError(err, 'Không thể hủy phiên.')
     }
     if (trackerRef.current.current()?.transferID !== id) return
     await probeSnapshot(id, true)
@@ -433,7 +434,7 @@ export function App() {
     } catch (err) {
       const current = trackerRef.current.current()
       if (current?.transferID === id && current.state === 'AWAITING_ACCEPTANCE' && current.receiveOffer?.offerID === offerID) {
-        setDecisionError(err instanceof Error ? err.message : 'Không thể gửi quyết định xác nhận.')
+        setDecisionError(describeTransferError(err, 'Không thể gửi quyết định xác nhận.'))
       }
     } finally {
       try {
@@ -455,7 +456,7 @@ export function App() {
         cancelIssue = 'Backend không chấp nhận yêu cầu hủy (phiên đã kết thúc, đang công bố hoặc không còn trong RAM).'
       }
     } catch (err) {
-      cancelIssue = err instanceof Error ? err.message : 'Không thể gửi yêu cầu hủy phiên.'
+      cancelIssue = describeTransferError(err, 'Không thể gửi yêu cầu hủy phiên.')
     }
     const probe = await probeSnapshot(transferID, true)
     const current = trackerRef.current.current()
@@ -780,7 +781,7 @@ export function App() {
                   {isDesktop && crocInfo?.message && (
                     <div>
                       <dt>Thông tin engine</dt>
-                      <dd>{crocInfo.message}</dd>
+                      <dd>{describeTransferError(crocInfo.message, 'Hãy kiểm tra bộ truyền tệp và cấu hình relay.')}</dd>
                     </div>
                   )}
                 </dl>
