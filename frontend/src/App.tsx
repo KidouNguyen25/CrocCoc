@@ -1,3 +1,4 @@
+import { checkLatestRelease } from './utils/releaseCheck.ts'
 import { describeTransferError } from './utils/transferErrors.ts'
 import { useEffect, useState, useRef, useMemo } from 'react'
 import { getDesktopClient, resolveRuntimeMode } from './adapters/wailsTransfer.ts'
@@ -62,6 +63,34 @@ export function App() {
   const [appError, setAppError] = useState('')
   const [sessions, setSessions] = useState<SessionHistoryItem[]>([])
   const [diagnosticsMessage, setDiagnosticsMessage] = useState('')
+  const [releaseMessage, setReleaseMessage] = useState('')
+  const [checkingRelease, setCheckingRelease] = useState(false)
+  const [releaseAvailable, setReleaseAvailable] = useState(false)
+  const releaseCheckInFlight = useRef(false)
+
+  async function checkForUpdate() {
+    if (releaseCheckInFlight.current) return
+    releaseCheckInFlight.current = true
+    setCheckingRelease(true)
+    setReleaseAvailable(false)
+    setReleaseMessage('Đang kiểm tra phiên bản ổn định trên GitHub...')
+    try {
+      const result = await checkLatestRelease(packageInfo.version)
+      if (result.state === 'available') {
+        setReleaseAvailable(true)
+        setReleaseMessage(`Đã có CrocCoc v${result.version}. Xem bản phát hành chính thức để tải xuống.`)
+      } else if (result.state === 'current') {
+        setReleaseMessage(`Bạn đang dùng phiên bản mới nhất hoặc mới hơn bản ổn định v${result.version}.`)
+      } else {
+        setReleaseMessage('Chưa tìm thấy bản phát hành ổn định. Bạn có thể xem các bản thử nghiệm trên GitHub.')
+      }
+    } catch {
+      setReleaseMessage('Chưa thể kiểm tra cập nhật. Hãy kiểm tra kết nối mạng và thử lại.')
+    } finally {
+      releaseCheckInFlight.current = false
+      setCheckingRelease(false)
+    }
+  }
 
   // Persistent mock client instance for browser preview
   const mockClient = useMemo(() => createMockTransferClient(), [])
@@ -791,10 +820,12 @@ export function App() {
                   <div><dt>Giấy phép</dt><dd>Apache-2.0</dd></div>
                 </dl>
                 <div className="alert-actions" style={{ marginTop: '16px', flexWrap: 'wrap' }}>
-                  <button type="button" className="button secondary" onClick={() => openProjectPage(RELEASES_URL)}>Kiểm tra bản mới</button>
+                  <button type="button" className="button secondary" onClick={() => void checkForUpdate()} disabled={checkingRelease}>{checkingRelease ? 'Đang kiểm tra...' : 'Kiểm tra bản mới'}</button>
+                  <button type="button" className={releaseAvailable ? 'button primary' : 'button secondary'} onClick={() => openProjectPage(RELEASES_URL)}>Xem bản phát hành</button>
                   <button type="button" className="button secondary" onClick={() => openProjectPage(PROJECT_URL)}>GitHub</button>
                   <button type="button" className="button secondary" onClick={() => void copyDiagnostics()}>Sao chép chẩn đoán</button>
                 </div>
+                <p className="panel-note" role="status" aria-live="polite">{releaseMessage}</p>
                 <p className="panel-note" role="status">{diagnosticsMessage}</p>
 
                 {import.meta.env.DEV && hasDesktopRuntime && (
