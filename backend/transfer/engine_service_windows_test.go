@@ -747,3 +747,69 @@ func TestActiveTransferSnapshotNeverReturnsReleasedSession(t *testing.T) {
 		t.Fatalf("active snapshot did not follow new admission: %+v", active)
 	}
 }
+
+func TestSingleSessionPreflightAdmissionIsBounded(t *testing.T) {
+	service, _ := pinnedEngineServiceFixture(t, time.Second)
+	_, cancel, err := service.beginPreflight()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	if _, _, err := service.beginPreflight(); !errors.Is(err, ErrBusy) {
+		t.Fatalf("concurrent preparation admitted: %v", err)
+	}
+	service.endPreflight()
+	service.mu.Lock()
+	service.sessions["cleanup-pending"] = &engineSession{}
+	service.mu.Unlock()
+	if _, _, err := service.beginPreflight(); !errors.Is(err, ErrBusy) {
+		t.Fatalf("preparation admitted during cleanup: %v", err)
+	}
+	service.mu.Lock()
+	delete(service.sessions, "cleanup-pending")
+	service.mu.Unlock()
+	_, nextCancel, err := service.beginPreflight()
+	if err != nil {
+		t.Fatal("preflight remained busy after release", err)
+	}
+	nextCancel()
+	service.endPreflight()
+}
+
+func TestDetachedDestinationProbeIsBounded(t *testing.T) {
+	service, _ := pinnedEngineServiceFixture(t, time.Second)
+	unblock := make(chan struct{})
+	done, err := service.startDestinationProbe("fixture", func(string) error {
+		<-unblock
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.startDestinationProbe("other", func(string) error { return nil }); !errors.Is(err, ErrBusy) {
+		close(unblock)
+		t.Fatalf("second probe admitted: %v", err)
+	}
+	close(unblock)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("probe did not finish")
+	}
+	next, err := service.startDestinationProbe("fixture", func(string) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-next:
+	case <-time.After(time.Second):
+		t.Fatal("next probe did not finish")
+	}
+	service.Shutdown()
+	if _, err := service.startDestinationProbe("fixture", func(string) error { return nil }); !errors.Is(err, ErrWorkerUnavailable) {
+		t.Fatalf("probe admitted after shutdown: %v", err)
+	}
+}

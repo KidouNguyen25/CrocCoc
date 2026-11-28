@@ -12,11 +12,14 @@ import (
 )
 
 type receiveDecision struct {
-	accept bool
+	accept   bool
+	selected bool
 }
 
 type engineSession struct {
 	id               string
+	relayAddress     string
+	relayPassword    string
 	cancel           context.CancelFunc
 	done             chan struct{}
 	decision         chan receiveDecision
@@ -46,18 +49,19 @@ type engineService struct {
 	coordinator     Coordinator
 	shutdownTimeout time.Duration
 
-	mu                   sync.Mutex
-	shuttingDown         bool
-	shutdownDone         chan struct{}
-	preflightContext     context.Context
-	cancelPreflights     context.CancelFunc
-	preflightCount       int
-	preflightDone        chan struct{}
-	sessions             map[string]*engineSession
-	sendCode             map[string]string
-	lastProgressID       string
-	lastBytesTransferred int64
-	lastBytesTotal       int64
+	mu                      sync.Mutex
+	shuttingDown            bool
+	shutdownDone            chan struct{}
+	preflightContext        context.Context
+	cancelPreflights        context.CancelFunc
+	preflightCount          int
+	preflightDone           chan struct{}
+	destinationProbeRunning bool
+	sessions                map[string]*engineSession
+	sendCode                map[string]string
+	lastProgressID          string
+	lastBytesTransferred    int64
+	lastBytesTotal          int64
 }
 
 // NewEngineService creates the Windows backend. It reports unavailable until
@@ -111,9 +115,12 @@ func (s *engineService) beginPreflight() (context.Context, context.CancelFunc, e
 	if s.shuttingDown || s.worker == nil || s.workerPin == nil || s.cfg.RelayAddress == "" || s.cfg.RelayPassword == "" {
 		return nil, nil, ErrWorkerUnavailable
 	}
-	if s.preflightCount == 0 {
-		s.preflightDone = make(chan struct{})
+	// The current host exposes a single session. Refuse concurrent expensive
+	// preparations and retain the admission gate while cleanup is pending.
+	if s.preflightCount != 0 || len(s.sessions) != 0 {
+		return nil, nil, ErrBusy
 	}
+	s.preflightDone = make(chan struct{})
 	if s.preflightContext == nil {
 		s.preflightContext, s.cancelPreflights = context.WithCancel(context.Background())
 	}
@@ -201,7 +208,8 @@ func (s *engineService) StartSend(paths []string) (string, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	session := &engineSession{
-		id:         waiting.TransferID,
+		id:           waiting.TransferID,
+		relayAddress: s.cfg.RelayAddress, relayPassword: s.cfg.RelayPassword,
 		cancel:     cancel,
 		done:       make(chan struct{}),
 		sources:    sources,
@@ -218,11 +226,19 @@ func (s *engineService) StartSend(paths []string) (string, error) {
 func (s *engineService) runSend(ctx context.Context, session *engineSession, code string, paths []string, manifestDigest string) {
 	defer close(session.done)
 	id := session.id
-	err := s.worker.send(ctx, code, s.cfg.RelayAddress, s.cfg.RelayPassword, paths, manifestDigest, func() {
-		s.markSendTransferring(id)
-	}, func(delta int64) {
-		s.recordProgress(id, delta)
-	})
+	payloadStarted := false
+	err := retryRelaySetup(ctx, func() bool {
+		current, ok := s.coordinator.Snapshot(id)
+		return ok && current.State == WaitingForPeer && !payloadStarted
+	}, func() error {
+		return s.worker.send(ctx, code, session.relayAddress, session.relayPassword, paths, manifestDigest, func() {
+			payloadStarted = true
+			s.markSendTransferring(id)
+		}, func(delta int64) {
+			payloadStarted = true
+			s.recordProgress(id, delta)
+		})
+	}, relayRetryDelays())
 	cleanupPending := errors.Is(err, ErrWorkerCleanupPending)
 	s.mu.Lock()
 	live := s.sessions[id]
@@ -268,6 +284,32 @@ func (s *engineService) markSendTransferring(id string) {
 	}
 }
 
+// A timed-out native filesystem call can outlive its caller. Keep at most
+// one detached read-only destination probe until the OS actually returns.
+// It owns no worker pin or writable staging and cannot start a transfer.
+func (s *engineService) startDestinationProbe(dir string, probe func(string) error) (<-chan error, error) {
+	s.mu.Lock()
+	if s.shuttingDown {
+		s.mu.Unlock()
+		return nil, ErrWorkerUnavailable
+	}
+	if s.destinationProbeRunning {
+		s.mu.Unlock()
+		return nil, ErrBusy
+	}
+	s.destinationProbeRunning = true
+	s.mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		err := probe(dir)
+		s.mu.Lock()
+		s.destinationProbeRunning = false
+		s.mu.Unlock()
+		done <- err
+	}()
+	return done, nil
+}
+
 func (s *engineService) StartReceive(code, outputDir string) (string, error) {
 	preparationCtx, preparationCancel, err := s.beginPreflight()
 	if err != nil {
@@ -283,10 +325,10 @@ func (s *engineService) StartReceive(code, outputDir string) (string, error) {
 	// cancel this admitted preflight immediately without waiting for a hung
 	// volume/handle query. The detached probe is read-only and owns/closes its
 	// own temporary destination lease; it cannot register a session or publish.
-	eligibilityDone := make(chan error, 1)
-	go func() {
-		eligibilityDone <- CheckReceiveDestinationEligibility(outputDir)
-	}()
+	eligibilityDone, err := s.startDestinationProbe(outputDir, CheckReceiveDestinationEligibility)
+	if err != nil {
+		return "", err
+	}
 	select {
 	case checkErr := <-eligibilityDone:
 		if err := preparationCtx.Err(); err != nil {
@@ -323,7 +365,8 @@ func (s *engineService) StartReceive(code, outputDir string) (string, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	session := &engineSession{
-		id:       waiting.TransferID,
+		id:           waiting.TransferID,
+		relayAddress: s.cfg.RelayAddress, relayPassword: s.cfg.RelayPassword,
 		cancel:   cancel,
 		done:     make(chan struct{}),
 		decision: make(chan receiveDecision, 1),
@@ -338,68 +381,81 @@ func (s *engineService) StartReceive(code, outputDir string) (string, error) {
 func (s *engineService) runReceive(ctx context.Context, session *engineSession, code, outputDir string) {
 	defer close(session.done)
 	activationAttempted := false
-	err := s.worker.ReceiveAndContinueWithProgress(ctx, "", code, s.cfg.RelayAddress, s.cfg.RelayPassword,
-		func(offer ReceiveOffer) (bool, string, error) {
-			preparationStarted := time.Now()
-			pending, snapshot, presentedOffer, err := presentNativeReceiveOfferWithID(&s.coordinator, session.id, outputDir, offerToManifest(offer), offer.OfferID)
+	offerSeen := false
+	var selectedEntries []ManifestEntry
+	decide := func(offer ReceiveOffer) (bool, string, error) {
+		offerSeen = true
+		preparationStarted := time.Now()
+		pending, snapshot, presentedOffer, err := presentNativeReceiveOfferWithID(&s.coordinator, session.id, outputDir, offerToManifest(offer), offer.OfferID, offer.Selective)
+		if err != nil {
+			return false, "", err
+		}
+		if time.Since(preparationStarted) >= PreparationTimeout {
+			_ = pending.Close()
+			return false, "", ErrPreparationTimeout
+		}
+		s.mu.Lock()
+		session.pending = pending
+		session.bytesTotal = manifestTotalBytes(pending.entries)
+		s.mu.Unlock()
+		s.emitOffer(snapshot, presentedOffer)
+		waitDuration := OfferDecisionTimeout
+		if !presentedOffer.ExpiresAt.IsZero() {
+			if until := time.Until(presentedOffer.ExpiresAt); until > 0 {
+				waitDuration = until
+			}
+		}
+		timer := time.NewTimer(waitDuration)
+		defer timer.Stop()
+		select {
+		case decision := <-session.decision:
+			if !decision.accept {
+				return false, "", nil
+			}
+			if decision.selected {
+				selectedEntries = pending.entries
+				s.mu.Lock()
+				session.bytesTotal = manifestTotalBytes(selectedEntries)
+				s.mu.Unlock()
+			}
+			activationAttempted = true
+			preparationCtx, cancel := context.WithTimeout(ctx, PreparationTimeout)
+			stage, active, err := pending.activate(preparationCtx)
+			preparationErr := preparationCtx.Err()
+			cancel()
+			if err == nil && errors.Is(preparationErr, context.DeadlineExceeded) {
+				err = ErrPreparationTimeout
+			} else if errors.Is(err, context.DeadlineExceeded) {
+				err = ErrPreparationTimeout
+			}
 			if err != nil {
 				return false, "", err
 			}
-			if time.Since(preparationStarted) >= PreparationTimeout {
-				_ = pending.Close()
-				return false, "", ErrPreparationTimeout
-			}
 			s.mu.Lock()
-			session.pending = pending
-			session.bytesTotal = manifestTotalBytes(pending.entries)
+			session.stage = stage
 			s.mu.Unlock()
-			s.emitOffer(snapshot, presentedOffer)
-			waitDuration := OfferDecisionTimeout
-			if !presentedOffer.ExpiresAt.IsZero() {
-				if until := time.Until(presentedOffer.ExpiresAt); until > 0 {
-					waitDuration = until
-				}
+			s.emit(active, "", "")
+			return true, stage.PayloadPath(), nil
+		case <-timer.C:
+			expireNow := time.Now().UTC()
+			if !presentedOffer.ExpiresAt.IsZero() && expireNow.Before(presentedOffer.ExpiresAt) {
+				expireNow = presentedOffer.ExpiresAt
 			}
-			timer := time.NewTimer(waitDuration)
-			defer timer.Stop()
-			select {
-			case decision := <-session.decision:
-				if !decision.accept {
-					return false, "", nil
-				}
-				activationAttempted = true
-				preparationCtx, cancel := context.WithTimeout(ctx, PreparationTimeout)
-				stage, active, err := pending.activate(preparationCtx)
-				preparationErr := preparationCtx.Err()
-				cancel()
-				if err == nil && errors.Is(preparationErr, context.DeadlineExceeded) {
-					err = ErrPreparationTimeout
-				} else if errors.Is(err, context.DeadlineExceeded) {
-					err = ErrPreparationTimeout
-				}
-				if err != nil {
-					return false, "", err
-				}
-				s.mu.Lock()
-				session.stage = stage
-				s.mu.Unlock()
-				s.emit(active, "", "")
-				return true, stage.PayloadPath(), nil
-			case <-timer.C:
-				expireNow := time.Now().UTC()
-				if !presentedOffer.ExpiresAt.IsZero() && expireNow.Before(presentedOffer.ExpiresAt) {
-					expireNow = presentedOffer.ExpiresAt
-				}
-				if cancelling, expired := s.coordinator.ExpireReceiveOffer(session.id, expireNow); expired {
-					s.emit(cancelling, "", "")
-				}
-				return false, "", ErrOfferTimeout
-			case <-ctx.Done():
-				return false, "", ctx.Err()
+			if cancelling, expired := s.coordinator.ExpireReceiveOffer(session.id, expireNow); expired {
+				s.emit(cancelling, "", "")
 			}
-		}, func(delta int64) {
-			s.recordProgress(session.id, delta)
-		})
+			return false, "", ErrOfferTimeout
+		case <-ctx.Done():
+			return false, "", ctx.Err()
+		}
+	}
+	err := retryRelaySetup(ctx, func() bool {
+		current, ok := s.coordinator.Snapshot(session.id)
+		return ok && current.State == WaitingForPeer && !offerSeen
+	}, func() error {
+		return s.worker.ReceiveAndContinueSelected(ctx, code, session.relayAddress, session.relayPassword, decide,
+			func(delta int64) { s.recordProgress(session.id, delta) }, func() []ManifestEntry { return selectedEntries })
+	}, relayRetryDelays())
 	s.mu.Lock()
 	stage := session.stage
 	pending := session.pending
@@ -491,6 +547,28 @@ func (s *engineService) DecideReceive(id, offerID string, accept bool) (bool, er
 	// session is ending and a blocking send would never return.
 	select {
 	case session.decision <- receiveDecision{accept: accept}:
+	default:
+	}
+	return true, nil
+}
+
+func (s *engineService) DecideReceiveSelected(id, offerID string, paths []string) (bool, error) {
+	s.mu.Lock()
+	session := s.sessions[id]
+	var pending *nativeReceiveOffer
+	if session != nil {
+		pending = session.pending
+	}
+	s.mu.Unlock()
+	if pending == nil || pending.offerID != offerID {
+		return false, nil
+	}
+	ok, err := pending.selectEntries(paths)
+	if err != nil || !ok {
+		return false, err
+	}
+	select {
+	case session.decision <- receiveDecision{accept: true, selected: true}:
 	default:
 	}
 	return true, nil
@@ -872,4 +950,32 @@ func (s *engineService) emitFailure(snapshot SessionSnapshot, cause error) {
 	s.cfg.EventSink(Update{TransferID: snapshot.TransferID, Revision: snapshot.Revision,
 		State: snapshot.State, Error: transferError(cause),
 		PartialOutput: snapshot.PartialOutput, CleanupPending: snapshot.CleanupPending})
+}
+
+// RelayConfiguration returns public settings only.
+func (s *engineService) RelayConfiguration() (string, string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.RelayAddress, s.cfg.RelayLabel, s.cfg.RelayConfigErr == nil && s.cfg.RelayAddress != "" && s.cfg.RelayPassword != ""
+}
+
+// ConfigureRelay changes only future sessions. Persist runs under the same
+// native admission lock; on error, the live configuration is unchanged.
+func (s *engineService) ConfigureRelay(address, password, label string, persist func() error) error {
+	if !ValidRelayEndpoint(address) || !ValidRelayPassword(password) || persist == nil {
+		return ErrInvalidInput
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shuttingDown || s.preflightCount != 0 || len(s.sessions) != 0 {
+		return ErrBusy
+	}
+	if err := persist(); err != nil {
+		return err
+	}
+	s.cfg.RelayAddress = address
+	s.cfg.RelayPassword = password
+	s.cfg.RelayLabel = label
+	s.cfg.RelayConfigErr = nil
+	return nil
 }
