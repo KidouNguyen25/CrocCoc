@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 )
@@ -9,7 +10,7 @@ import (
 // ValidRelayEndpoint permits a single explicit host:port, including bracketed
 // IPv6. It does not resolve DNS, alter the destination, or silently fall back.
 func ValidRelayEndpoint(address string) bool {
-	if len(address) > 320 || strings.TrimSpace(address) != address {
+	if len(address) > 255 || strings.TrimSpace(address) != address {
 		return false
 	}
 	host, port, err := net.SplitHostPort(address)
@@ -25,13 +26,15 @@ func ValidRelayEndpoint(address string) bool {
 	if err != nil || n < 1 || n > 65535 {
 		return false
 	}
-	if net.ParseIP(host) != nil {
-		return true
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Zone() == "" && !ip.IsUnspecified() && !ip.IsMulticast()
 	}
 	if strings.ContainsAny(address, "[]") {
 		return false
 	}
-	host = strings.TrimSuffix(host, ".")
+	if strings.HasSuffix(host, ".") {
+		return false
+	}
 	if len(host) == 0 || len(host) > 253 {
 		return false
 	}
@@ -46,4 +49,9 @@ func ValidRelayEndpoint(address string) bool {
 		}
 	}
 	return true
+}
+
+// ValidRelayPassword matches the worker wire limit, measured in UTF-8 bytes.
+func ValidRelayPassword(password string) bool {
+	return len(password) > 0 && len(password) <= 128 && strings.TrimSpace(password) != "" && !strings.ContainsAny(password, "\x00\r\n")
 }
