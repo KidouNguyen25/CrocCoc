@@ -1,2 +1,3 @@
 # Unified diff context is a space followed by the original Go tab.
-croc-v11.6.4-manifest-only.patch whitespace=-space-before-tab
+croc-v11.6.4-manifest-only.patch text eol=lf whitespace=-space-before-tab
+worker/build.ps1 text eol=lf

@@ -24,6 +24,7 @@ type nativeReceiveOffer struct {
 	entries             []ManifestEntry
 	digest              [32]byte
 	attempted           bool
+	selective           bool
 }
 
 // presentNativeReceiveOffer verifies the destination without creating staging
@@ -33,7 +34,7 @@ func presentNativeReceiveOffer(c *Coordinator, id, destination string, entries [
 	return presentNativeReceiveOfferWithID(c, id, destination, entries, "")
 }
 
-func presentNativeReceiveOfferWithID(c *Coordinator, id, destination string, entries []ManifestEntry, offerID string) (*nativeReceiveOffer, SessionSnapshot, ReceiveOffer, error) {
+func presentNativeReceiveOfferWithID(c *Coordinator, id, destination string, entries []ManifestEntry, offerID string, selective ...bool) (*nativeReceiveOffer, SessionSnapshot, ReceiveOffer, error) {
 	if c == nil {
 		return nil, SessionSnapshot{}, ReceiveOffer{}, ErrBusy
 	}
@@ -50,7 +51,7 @@ func presentNativeReceiveOfferWithID(c *Coordinator, id, destination string, ent
 	if offerID == "" {
 		snapshot, offer, err = c.PresentReceiveOffer(id, frozen, time.Now())
 	} else {
-		snapshot, offer, err = c.PresentReceiveOfferWithID(id, frozen, offerID, time.Now())
+		snapshot, offer, err = c.PresentReceiveOfferWithID(id, frozen, offerID, time.Now(), selective...)
 	}
 	if err != nil {
 		_ = lease.Close()
@@ -58,7 +59,7 @@ func presentNativeReceiveOfferWithID(c *Coordinator, id, destination string, ent
 	}
 	return &nativeReceiveOffer{
 		coordinator: c, lease: lease, transferID: id, offerID: offer.OfferID,
-		entries: frozen, digest: fingerprintManifest(frozen),
+		entries: frozen, digest: fingerprintManifest(frozen), selective: offer.Selective,
 	}, snapshot, offer, nil
 }
 
@@ -138,6 +139,22 @@ func (p *nativeReceiveOffer) activateWith(ctx context.Context, now func() time.T
 	}
 	activated = true
 	return stage, snapshot, nil
+}
+
+// selectEntries binds the native stage to the user's subset before activation.
+func (p *nativeReceiveOffer) selectEntries(paths []string) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.selective || p.lease == nil || p.attempted {
+		return false, ErrInvalidInput
+	}
+	entries, ok, err := p.coordinator.decideReceiveSelection(p.transferID, p.offerID, p.entries, paths, time.Now())
+	if err != nil || !ok {
+		return false, err
+	}
+	p.entries = entries
+	p.digest = fingerprintManifest(entries)
+	return true, nil
 }
 
 func (p *nativeReceiveOffer) Close() error {

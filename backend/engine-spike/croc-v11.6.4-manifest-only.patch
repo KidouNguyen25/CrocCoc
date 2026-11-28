@@ -2,11 +2,13 @@ diff --git a/src/croc/croc.go b/src/croc/croc.go
 index 86724c0..bb9a046 100644
 --- a/src/croc/croc.go
 +++ b/src/croc/croc.go
-@@ -189,6 +189,10 @@ type SimpleMessage struct {
+@@ -189,6 +189,12 @@ type SimpleMessage struct {
  
  // Client holds the state of the croc transfer
  type Client struct {
 +	manifestOnly func(context.Context, SenderInfo) error
++	selectionAllowed func(FileInfo, bool) bool
++	selectionGuard func(SenderInfo) error
 +	progressHandler func(int64)
 +	transferStartedHandler func()
 +
@@ -33,7 +35,7 @@ index 86724c0..bb9a046 100644
  	}
  	defer c.closeReceiveFilesystem()
  	// recipient will look for peers first
-@@ -2577,6 +2581,25 @@ func (c *Client) processMessageFileInfo(m message.Message) (done bool, err error
+@@ -2577,6 +2581,30 @@ func (c *Client) processMessageFileInfo(m message.Message) (done bool, err error
  }
  
  func (c *Client) processSenderInfo(senderInfo SenderInfo) (done bool, err error) {
@@ -56,14 +58,37 @@ index 86724c0..bb9a046 100644
 +			return true, ErrManifestOnly
 +		}
 +	}
++	if c.selectionGuard != nil {
++		if err := c.selectionGuard(senderInfo); err != nil {
++			return true, err
++		}
++	}
  	if c.lifecycleSnapshot().FileInfoTransferred {
  		return true, errors.New("file metadata was already finalized")
  	}
+@@ -2610,6 +2645,9 @@
+ 	for i, fi := range c.FilesToTransfer {
+ 		c.FilesToTransfer[i].declined = declined[path.Join(fi.FolderRemote, fi.Name)]
++		if c.selectionAllowed != nil && !c.selectionAllowed(fi, false) {
++			c.FilesToTransfer[i].declined = true
++		}
+ 	}
+ 	if err = c.restoreBundleDestinations(); err != nil {
+ 		return true, err
+ 	}
+@@ -2719,4 +2757,7 @@
+ 	for i := 0; i < len(c.EmptyFoldersToTransfer); i += 1 {
++		if c.selectionAllowed != nil && !c.selectionAllowed(c.EmptyFoldersToTransfer[i], true) {
++			continue
++		}
+ 		root, rootErr := c.receiveFilesystem()
+ 		if rootErr != nil {
+ 			return false, rootErr
 diff --git a/src/croc/croccoc_manifest_only.go b/src/croc/croccoc_manifest_only.go
 new file mode 100644
 --- /dev/null
 +++ b/src/croc/croccoc_manifest_only.go
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,61 @@
 +package croc
 +
 +import (
@@ -102,6 +127,16 @@ new file mode 100644
 +	return c.Receive()
 +}
 +
++// SetReceiveSelection installs a persistent receiver-only allowlist after
++// review. Original file indices are preserved; unselected files enter the
++// existing declined path before any request or write, including bundles.
++func (c *Client) SetReceiveSelection(allowed func(FileInfo, bool) bool, guard func(SenderInfo) error) {
++	if c != nil && !c.Options.IsSender && c.manifestOnly != nil {
++		c.selectionAllowed = allowed
++		c.selectionGuard = guard
++	}
++}
++
 +// SetProgressHandler receives byte deltas from active file transfer.
 +func (c *Client) SetProgressHandler(handler func(int64)) {
 +	if c != nil {
@@ -133,7 +168,7 @@ diff --git a/src/croc/croccoc_manifest_only_test.go b/src/croc/croccoc_manifest_
 new file mode 100644
 --- /dev/null
 +++ b/src/croc/croccoc_manifest_only_test.go
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,266 @@
 +package croc
 +
 +import (
@@ -322,5 +357,81 @@ new file mode 100644
 +	items, err := os.ReadDir(dest)
 +	if err != nil || len(items) != 0 {
 +		t.Fatalf("receiver path changed after stopping: %d items, err=%v", len(items), err)
++	}
++}
++
++func TestCrocCocSelectedReceiveLoopback(t *testing.T) {
++	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
++	defer cancel()
++	relay := startTestRelayWithContext(t, ctx, 4)
++	source := t.TempDir()
++	keep := filepath.Join(source, "keep.txt")
++	skip := filepath.Join(source, "skip.txt")
++	if err := os.WriteFile(keep, []byte("keep"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(skip, []byte("do not download"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	files, folders, count, err := GetFilesInfo([]string{keep, skip}, false, false, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	dest := t.TempDir()
++	t.Chdir(dest)
++	receiveOptions := Options{
++		SharedSecret: "point-frost-selection-fixture",
++		RelayAddress: relay.address,
++		RelayPassword: "pass123",
++		DisableLocal: true,
++		NoPrompt: true,
++		Curve: "siec",
++		Quiet: true,
++	}
++	sendOptions := receiveOptions
++	sendOptions.IsSender = true
++	sendOptions.RelayPorts = append([]string(nil), relay.allPorts...)
++	sendOptions.Transport = TransportRelay
++	sender, err := NewCtx(ctx, sendOptions)
++	if err != nil {
++		t.Fatal(err)
++	}
++	receiver, err := NewCtx(ctx, receiveOptions)
++	if err != nil {
++		t.Fatal(err)
++	}
++	senderDone := make(chan error, 1)
++	go func() { senderDone <- sender.Send(files, folders, count) }()
++	var received int64
++	receiver.SetProgressHandler(func(n int64) { received += n })
++	err = receiver.ReceiveManifestAndContinue(func(_ context.Context, info SenderInfo) error {
++		if len(info.FilesToTransfer) != 2 {
++			return errors.New("unexpected offer")
++		}
++		receiver.SetReceiveSelection(func(file FileInfo, directory bool) bool {
++			return !directory && file.Name == "keep.txt"
++		}, nil)
++		return ErrManifestContinue
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	select {
++	case err := <-senderDone:
++		if err != nil {
++			t.Fatal(err)
++		}
++	case <-ctx.Done():
++		t.Fatal(ctx.Err())
++	}
++	data, err := os.ReadFile(filepath.Join(dest, "keep.txt"))
++	if err != nil || string(data) != "keep" {
++		t.Fatalf("selected file: %q %v", data, err)
++	}
++	if _, err := os.Stat(filepath.Join(dest, "skip.txt")); !os.IsNotExist(err) {
++		t.Fatalf("unselected file exists: %v", err)
++	}
++	if received != 4 {
++		t.Fatalf("received payload bytes = %d; want 4", received)
 +	}
 +}

@@ -12,12 +12,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
-	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
 
@@ -48,6 +46,7 @@ type manifestResult struct {
 	OfferID       string                   `json:"offerID,omitempty"`
 	Entries       []transfer.ManifestEntry `json:"entries,omitempty"`
 	ProgressBytes int64                    `json:"progressBytes,omitempty"`
+	Selective     bool                     `json:"selective,omitempty"`
 }
 
 type controlEncoder struct {
@@ -66,6 +65,7 @@ type decisionRequest struct {
 	OfferID    string `json:"offerID"`
 	Accept     *bool  `json:"accept"`
 	PayloadDir string `json:"payloadDir,omitempty"`
+	Selection  string `json:"selection,omitempty"`
 }
 
 var (
@@ -100,8 +100,8 @@ func readRequest(r *bufio.Reader) (startRequest, error) {
 	}
 	if request.Version != wireVersion ||
 		request.Code == "" || len(request.Code) > 128 || strings.ContainsAny(request.Code, "\r\n\x00") ||
-		request.RelayPassword == "" || len(request.RelayPassword) > 128 ||
-		!isRelayAddress(request.RelayAddress) ||
+		!transfer.ValidRelayPassword(request.RelayPassword) ||
+		!transfer.ValidRelayEndpoint(request.RelayAddress) ||
 		(request.Mode != "" && request.Mode != "send") ||
 		(request.Mode == "send" && (len(request.Paths) == 0 || request.ContinuePayload || len(request.ManifestDigest) != 64)) ||
 		(request.Mode != "send" && (request.ManifestDigest != "" || len(request.Paths) != 0)) {
@@ -110,46 +110,9 @@ func readRequest(r *bufio.Reader) (startRequest, error) {
 	return request, nil
 }
 
-func isRelayAddress(address string) bool {
-	if address == "" || len(address) > 255 || strings.ContainsAny(address, "\r\n\x00") {
-		return false
-	}
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return false
-	}
-	if addr, parseErr := netip.ParseAddr(host); parseErr == nil {
-		if addr.Zone() != "" || addr.IsUnspecified() || addr.IsMulticast() {
-			return false
-		}
-	} else if !validRelayHostname(host) {
-		return false
-	}
-	p, err := strconv.ParseUint(port, 10, 16)
-	return err == nil && p != 0
-}
-
-func validRelayHostname(host string) bool {
-	if host == "" || len(host) > 253 || strings.HasSuffix(host, ".") {
-		return false
-	}
-	for _, label := range strings.Split(host, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for _, r := range label {
-			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') &&
-				(r < '0' || r > '9') && r != '-' {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 // captureManifest lets the host review the authenticated manifest before Croc
 // requests payload. Approved requests continue into Croc's normal receive path.
-func captureManifest(ctx context.Context, request startRequest, stream *controlEncoder, consume func(context.Context, []transfer.ManifestEntry) error) error {
+func captureManifest(ctx context.Context, request startRequest, stream *controlEncoder, consume func(context.Context, []transfer.ManifestEntry) ([]transfer.ManifestEntry, error)) error {
 	client, err := croc.NewCtx(ctx, croc.Options{
 		SharedSecret:     request.Code,
 		RelayAddress:     request.RelayAddress,
@@ -177,33 +140,32 @@ func captureManifest(ctx context.Context, request startRequest, stream *controlE
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if len(info.FilesToTransfer) > transfer.MaxManifestEntries ||
-			len(info.EmptyFoldersToTransfer) > transfer.MaxManifestEntries-len(info.FilesToTransfer) {
-			return transfer.ErrResourceLimit
-		}
-		metadata := transfer.CrocReceiveMetadata{
-			Files:            make([]transfer.CrocReceiveFile, len(info.FilesToTransfer)),
-			EmptyDirectories: make([]string, len(info.EmptyFoldersToTransfer)),
-			SendingText:      info.SendingText,
-		}
-		for i, file := range info.FilesToTransfer {
-			metadata.Files[i] = transfer.CrocReceiveFile{
-				Folder: file.FolderRemote, Name: file.Name, SizeBytes: file.Size,
-				Mode: file.Mode, Symlink: file.Symlink != "", Archive: file.TempFile,
-			}
-		}
-		for i, dir := range info.EmptyFoldersToTransfer {
-			if dir.Name != "" || dir.Symlink != "" || dir.TempFile || dir.Size != 0 {
-				return transfer.ErrUnsafeOffer
-			}
-			metadata.EmptyDirectories[i] = dir.FolderRemote
-		}
-		manifest, err := transfer.ProjectCrocReceiveManifest(metadata)
+		manifest, err := projectReceiveMetadata(info)
 		if err != nil {
 			return err
 		}
-		if err := consume(ctx, manifest); err != nil {
+		selected, err := consume(ctx, manifest)
+		if err != nil {
 			return err
+		}
+		if selected != nil {
+			allowed := make(map[transfer.ManifestEntry]bool, len(selected))
+			for _, entry := range selected {
+				allowed[entry] = true
+			}
+			client.SetReceiveSelection(func(file croc.FileInfo, directory bool) bool {
+				relative := strings.TrimSuffix(file.FolderRemote, "/")
+				if !directory {
+					relative = path.Join(relative, file.Name)
+				}
+				return allowed[transfer.ManifestEntry{Path: relative, Directory: directory, SizeBytes: file.Size}]
+			}, func(next croc.SenderInfo) error {
+				current, err := projectReceiveMetadata(next)
+				if err != nil || !slices.Equal(manifest, current) {
+					return transfer.ErrUnsafeOffer
+				}
+				return nil
+			})
 		}
 		if request.ContinuePayload {
 			return croc.ErrManifestContinue
@@ -216,6 +178,31 @@ func captureManifest(ctx context.Context, request startRequest, stream *controlE
 		err = client.ReceiveManifest(manifestConsumer)
 	}
 	return err
+}
+
+func projectReceiveMetadata(info croc.SenderInfo) ([]transfer.ManifestEntry, error) {
+	if len(info.FilesToTransfer) > transfer.MaxManifestEntries ||
+		len(info.EmptyFoldersToTransfer) > transfer.MaxManifestEntries-len(info.FilesToTransfer) {
+		return nil, transfer.ErrResourceLimit
+	}
+	metadata := transfer.CrocReceiveMetadata{
+		Files:            make([]transfer.CrocReceiveFile, len(info.FilesToTransfer)),
+		EmptyDirectories: make([]string, len(info.EmptyFoldersToTransfer)),
+		SendingText:      info.SendingText,
+	}
+	for i, file := range info.FilesToTransfer {
+		metadata.Files[i] = transfer.CrocReceiveFile{
+			Folder: file.FolderRemote, Name: file.Name, SizeBytes: file.Size,
+			Mode: file.Mode, Symlink: file.Symlink != "", Archive: file.TempFile,
+		}
+	}
+	for i, dir := range info.EmptyFoldersToTransfer {
+		if dir.Name != "" || dir.Symlink != "" || dir.TempFile || dir.Size != 0 {
+			return nil, transfer.ErrUnsafeOffer
+		}
+		metadata.EmptyDirectories[i] = dir.FolderRemote
+	}
+	return transfer.ProjectCrocReceiveManifest(metadata)
 }
 
 func runSend(ctx context.Context, request startRequest, stream *controlEncoder) error {
@@ -338,48 +325,55 @@ func waitDecisionRequest(ctx context.Context, in *bufio.Reader, offerID string) 
 	}
 }
 
-func awaitOfferDecision(ctx context.Context, in *bufio.Reader, out *json.Encoder, entries []transfer.ManifestEntry, continuePayload bool, stream *controlEncoder) error {
+func awaitOfferDecision(ctx context.Context, in *bufio.Reader, entries []transfer.ManifestEntry, continuePayload bool, stream *controlEncoder) ([]transfer.ManifestEntry, error) {
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
-		return err
+		return nil, err
 	}
 	offerID := hex.EncodeToString(nonce[:])
 	decisionCtx, cancel := context.WithTimeout(ctx, transfer.WorkerOfferDecisionTimeout)
 	defer cancel()
 	if decisionCtx.Err() != nil {
-		return decisionCtx.Err()
+		return nil, decisionCtx.Err()
 	}
-	if err := out.Encode(manifestResult{Version: wireVersion, Status: "awaiting_decision", OfferID: offerID, Entries: entries}); err != nil {
-		return errControlWrite
+	if err := stream.Encode(manifestResult{Version: wireVersion, Status: "awaiting_decision", OfferID: offerID, Entries: entries, Selective: continuePayload}); err != nil {
+		return nil, errControlWrite
 	}
 	decision, err := waitDecisionRequest(decisionCtx, in, offerID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !continuePayload {
-		if decision.PayloadDir != "" {
-			return errInvalidDecision
+		if decision.PayloadDir != "" || decision.Selection != "" {
+			return nil, errInvalidDecision
 		}
-		return nil
+		return nil, nil
+	}
+	var selected []transfer.ManifestEntry
+	if decision.Selection != "" {
+		selected, err = transfer.DecodeReceiveSelection(entries, decision.Selection)
+		if err != nil {
+			return nil, errInvalidDecision
+		}
 	}
 	if decision.PayloadDir == "" || strings.ContainsAny(decision.PayloadDir, "\x00\r\n") {
-		return errInvalidDecision
+		return nil, errInvalidDecision
 	}
 	payloadDir, err := filepath.Abs(decision.PayloadDir)
 	if err != nil || !filepath.IsAbs(payloadDir) {
-		return errInvalidDecision
+		return nil, errInvalidDecision
 	}
 	info, err := os.Stat(payloadDir)
 	if err != nil || !info.IsDir() {
-		return errInvalidDecision
+		return nil, errInvalidDecision
 	}
 	if err := os.Chdir(payloadDir); err != nil {
-		return errInvalidDecision
+		return nil, errInvalidDecision
 	}
 	if err := stream.Encode(manifestResult{Version: wireVersion, Status: "transferring"}); err != nil {
-		return errControlWrite
+		return nil, errControlWrite
 	}
-	return nil
+	return selected, nil
 }
 
 func run(ctx context.Context, in io.Reader, out io.Writer) int {
@@ -391,8 +385,8 @@ func run(ctx context.Context, in io.Reader, out io.Writer) int {
 		if request.Mode == "send" {
 			err = runSend(ctx, request, writer)
 		} else {
-			err = captureManifest(ctx, request, writer, func(ctx context.Context, entries []transfer.ManifestEntry) error {
-				return awaitOfferDecision(ctx, reader, writer.encoder, entries, request.ContinuePayload, writer)
+			err = captureManifest(ctx, request, writer, func(ctx context.Context, entries []transfer.ManifestEntry) ([]transfer.ManifestEntry, error) {
+				return awaitOfferDecision(ctx, reader, entries, request.ContinuePayload, writer)
 			})
 		}
 		switch {

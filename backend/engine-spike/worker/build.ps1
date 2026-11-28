@@ -1,6 +1,9 @@
-param([switch]$SkipVulnScan)
+param([switch]$SkipVulnScan, [switch]$Candidate)
 
 $ErrorActionPreference = "Stop"
+if ($Candidate -and $SkipVulnScan) {
+    throw "Candidate builds require the vulnerability scan."
+}
 
 if ($env:OS -ne "Windows_NT") {
     throw "This script must run on Windows."
@@ -17,11 +20,14 @@ $sourcePath = Join-Path $buildRoot "croc"
 $modPath = Join-Path $PSScriptRoot ($buildName + ".mod")
 $sumPath = Join-Path $PSScriptRoot ($buildName + ".sum")
 $outputPath = Join-Path $PSScriptRoot "croccoc-engine-spike.exe"
+if ($Candidate) {
+    $outputPath = Join-Path $tempRoot ($buildName + "-candidate.exe")
+}
 $go = (Get-Command go -ErrorAction Stop).Source
 $git = (Get-Command git -ErrorAction Stop).Source
 $oldLocation = Get-Location
 $goEnvironment = @{}
-foreach ($name in @("CGO_ENABLED", "GOARCH", "GOAMD64", "GOENV", "GOFLAGS", "GOTOOLCHAIN", "GOWORK", "GOOS")) {
+foreach ($name in @("CGO_ENABLED", "GOARCH", "GOAMD64", "GOENV", "GOFLAGS", "GOTOOLCHAIN", "GOWORK", "GOOS", "CROCCOC_TEST_CANDIDATE")) {
     $goEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $ownsBuildRoot = $false
@@ -64,10 +70,19 @@ try {
     $env:GOOS = "windows"
     Set-Location $PSScriptRoot
     Invoke-Native $go @("test", "-modfile=$modPath", "-trimpath", "-buildvcs=false", "-tags", "croc_no_tailcat", "./...")
+    Invoke-Native $go @("test", "-modfile=$modPath", "-trimpath", "-buildvcs=false", "-tags", "croc_no_tailcat", "-run", "^TestCrocCocSelectedReceiveLoopback$", "-count=1", "github.com/schollz/croc/v11/src/croc")
     Invoke-Native $go @("build", "-modfile=$modPath", "-trimpath", "-buildvcs=false", "-tags", "croc_no_tailcat", "-o", $outputPath, ".")
+    if ($Candidate) {
+        # Exercise the exact executable via the host's WorkerClient and a
+        # private loopback relay before scanning or reporting its digest.
+        $env:CROCCOC_TEST_CANDIDATE = (Resolve-Path -LiteralPath $outputPath).Path
+        Invoke-Native $go @("test", "-modfile=$modPath", "-trimpath", "-buildvcs=false", "-tags", "croc_no_tailcat", "-run", "^TestWorkerCandidateSelectiveIPC$", "-count=1", "./...")
+    }
     if (-not $SkipVulnScan) {
         # Scan the exact compiled worker executable (including patched Croc and stdlib).
-        Invoke-Native govulncheck @("-mode=binary", $outputPath)
+        # Use the same reviewed scanner version as release-candidate.yml.
+        # go run does not require a global tool install or a second PATH.
+        Invoke-Native $go @("run", "golang.org/x/vuln/cmd/govulncheck@v1.10.0", "-mode=binary", $outputPath)
     }
     $pinPath = Join-Path $repoRoot "backend\transfer\worker_hash_windows.go"
     $pinMatch = [regex]::Match((Get-Content $pinPath -Raw), 'const PinnedWorkerSHA256 = "([A-F0-9]{64})"')
@@ -75,6 +90,11 @@ try {
         throw "Pinned worker hash is missing or invalid."
     }
     $actualHash = (Get-FileHash -LiteralPath $outputPath -Algorithm SHA256).Hash
+    if ($Candidate) {
+        Write-Output "Built verified candidate (not a pinned release): $outputPath"
+        Write-Output "SHA-256: $actualHash"
+        return
+    }
     if ($actualHash -ne $pinMatch.Groups[1].Value) {
         throw "Built worker hash does not match pinned worker hash."
     }

@@ -45,6 +45,7 @@ type workerManifestFrame struct {
 	OfferID       string          `json:"offerID,omitempty"`
 	Entries       []ManifestEntry `json:"entries,omitempty"`
 	ProgressBytes int64           `json:"progressBytes,omitempty"`
+	Selective     bool            `json:"selective,omitempty"`
 }
 
 type workerDecisionFrame struct {
@@ -52,6 +53,7 @@ type workerDecisionFrame struct {
 	OfferID    string `json:"offerID"`
 	Accept     *bool  `json:"accept"`
 	PayloadDir string `json:"payloadDir,omitempty"`
+	Selection  string `json:"selection,omitempty"`
 }
 
 // WorkerClient speaks to the private engine helper over stdin/stdout. The
@@ -251,7 +253,7 @@ func (w *WorkerClient) ReceiveManifest(
 	code, relayAddress, relayPassword string,
 	decide func(ReceiveOffer) (bool, string, error),
 ) error {
-	return w.receiveManifest(ctx, "", false, code, relayAddress, relayPassword, decide, nil)
+	return w.receiveManifest(ctx, "", false, code, relayAddress, relayPassword, decide, nil, nil)
 }
 
 // ReceiveAndContinue runs payload receive inside workingDir after the
@@ -263,7 +265,7 @@ func (w *WorkerClient) ReceiveAndContinue(
 	code, relayAddress, relayPassword string,
 	decide func(ReceiveOffer) (bool, string, error),
 ) error {
-	return w.receiveManifest(ctx, workingDir, true, code, relayAddress, relayPassword, decide, nil)
+	return w.receiveManifest(ctx, workingDir, true, code, relayAddress, relayPassword, decide, nil, nil)
 }
 
 // ReceiveAndContinueWithProgress extends ReceiveAndContinue with a delta-byte
@@ -275,7 +277,17 @@ func (w *WorkerClient) ReceiveAndContinueWithProgress(
 	decide func(ReceiveOffer) (bool, string, error),
 	onProgress func(int64),
 ) error {
-	return w.receiveManifest(ctx, workingDir, true, code, relayAddress, relayPassword, decide, onProgress)
+	return w.receiveManifest(ctx, workingDir, true, code, relayAddress, relayPassword, decide, onProgress, nil)
+}
+
+// ReceiveAndContinueSelected supplies a selection only for workers advertising support.
+// The callback returns nil for legacy accept-all behavior.
+func (w *WorkerClient) ReceiveAndContinueSelected(
+	ctx context.Context, code, relayAddress, relayPassword string,
+	decide func(ReceiveOffer) (bool, string, error),
+	onProgress func(int64), selection func() []ManifestEntry,
+) error {
+	return w.receiveManifest(ctx, "", true, code, relayAddress, relayPassword, decide, onProgress, selection)
 }
 
 // Send transfers validated source paths through private worker stdin. Paths
@@ -368,6 +380,7 @@ func (w *WorkerClient) receiveManifest(
 	code, relayAddress, relayPassword string,
 	decide func(ReceiveOffer) (bool, string, error),
 	onProgress func(int64),
+	selection func() []ManifestEntry,
 ) error {
 	if w == nil || w.path == "" || ctx == nil || decide == nil ||
 		code == "" || relayPassword == "" ||
@@ -458,6 +471,7 @@ func (w *WorkerClient) receiveManifest(
 		return err
 	}
 	offer.OfferID = offerFrame.OfferID
+	offer.Selective = offerFrame.Selective && continuePayload
 	accept, payloadDir, err := decide(offer)
 	decisionErr := err
 	if err != nil {
@@ -469,8 +483,26 @@ func (w *WorkerClient) receiveManifest(
 	if !continuePayload {
 		payloadDir = ""
 	}
+	var mask string
+	if accept && selection != nil {
+		if selected := selection(); selected != nil {
+			if !offer.Selective {
+				decisionErr = ErrWorkerProtocol
+				accept = false
+			} else {
+				mask, decisionErr = EncodeReceiveSelection(offerFrame.Entries, selected)
+				if decisionErr != nil {
+					accept = false
+				}
+			}
+		}
+	}
+	if !accept {
+		mask = ""
+		payloadDir = ""
+	}
 	if err := encoder.Encode(workerDecisionFrame{
-		Version: workerWireVersion, OfferID: offer.OfferID, Accept: &accept, PayloadDir: payloadDir,
+		Version: workerWireVersion, OfferID: offer.OfferID, Accept: &accept, PayloadDir: payloadDir, Selection: mask,
 	}); err != nil {
 		if cleanupErr := stopWorker(cmd, job, cancel); cleanupErr != nil {
 			return cleanupErr
