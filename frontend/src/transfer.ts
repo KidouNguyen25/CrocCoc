@@ -31,6 +31,7 @@ export interface OfferItem {
 
 export interface ReceiveOffer {
   offerID: string
+  selective?: boolean
   items: OfferItem[]
   fileCount: number
   totalBytes: string
@@ -61,16 +62,43 @@ export interface TransferUpdate {
 
 export type PathSelectionKind = 'sendFiles' | 'sendDirectory' | 'receiveDirectory'
 
+export type ShareChannel = 'email' | 'zalo' | 'messenger'
+
+export type UpdatePreparation = { state: 'ready' | 'busy' | 'unconfigured'; version?: string; canInstall?: boolean }
+
+export type DroppedSource = { path: string; name: string; size: number; isDirectory: boolean }
+export type RelayConfiguration = { mode: 'default' | 'private' | 'invalid' | 'unsupported'; address?: string; locked: boolean }
+export type ResumeSessionSummary = {
+  transferID: string
+  role: 'send' | 'receive'
+  expiresAt: string
+  fileCount: number
+  totalBytes: string
+}
+export type LANDiscoverySnapshot = { enabled: boolean; localLabel?: string; peers: {label: string}[] }
 export interface TransferClient {
+  getLANDiscovery?(): Promise<LANDiscoverySnapshot>
+  setLANDiscoveryEnabled?(enabled: boolean): Promise<void>
+  getRelaySettings?(): Promise<RelayConfiguration>
+  setRelaySettings?(mode: 'default' | 'private', address: string, password: string): Promise<void>
+  setNotificationsEnabled?(enabled: boolean): Promise<boolean>
+  inspectDroppedPaths?(paths: string[]): Promise<DroppedSource[]>
+  subscribeFileDrop?(handler: (paths: string[]) => void): () => void
+  prepareUpdate?(version: string): Promise<UpdatePreparation>
+  applyUpdate?(version: string): Promise<void>
   getCrocInfo(): Promise<CrocInfo>
   startSend(paths: string[]): Promise<string>
   startReceive(code: string, outputDir: string): Promise<string>
   cancelTransfer(transferID: string): Promise<boolean>
   decideReceive?(transferID: string, offerID: string, accept: boolean): Promise<boolean>
+  decideReceiveSelected?(transferID: string, offerID: string, paths: string[]): Promise<boolean>
   subscribe(handler: (update: TransferUpdate) => void): () => void
   selectPaths?(kind: PathSelectionKind): Promise<string[]>
   copySendCode?(transferID: string): Promise<void>
+  shareSendCode?(transferID: string, channel: ShareChannel): Promise<void>
   getTransferSnapshot?(transferID: string): Promise<TransferUpdate | null>
+  listResumeSessions?(): Promise<ResumeSessionSummary[]>
+  resumeTransfer?(transferID: string): Promise<string>
 }
 
 export function preserveStartedTransferUpdate(

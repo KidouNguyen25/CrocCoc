@@ -52,7 +52,7 @@ func TestWorkerCandidateSelectiveIPC(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for name, content := range map[string]string{"keep.txt": "expected exact bytes", "skip.txt": "must not be received"} {
+	for name, content := range map[string]string{"keep.txt": "must not be received", "skip.txt": "selected exact bytes"} {
 		if err := os.WriteFile(filepath.Join(source, name), []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -121,7 +121,7 @@ func TestWorkerCandidateSelectiveIPC(t *testing.T) {
 				}
 				manifest = append(manifest, transfer.ManifestEntry{Path: item.Path, SizeBytes: info.Size()})
 			}
-			selected, err = transfer.SelectReceiveManifest(manifest, []string{"Album/keep.txt", "Album/KeepEmpty"})
+			selected, err = transfer.SelectReceiveManifest(manifest, []string{"Album/skip.txt", "Album/SkipEmpty"})
 			if err != nil {
 				return false, "", err
 			}
@@ -133,14 +133,14 @@ func TestWorkerCandidateSelectiveIPC(t *testing.T) {
 	if !offered {
 		t.Fatal("missing consent")
 	}
-	b, err := os.ReadFile(filepath.Join(dest, "Album", "keep.txt"))
-	if err != nil || string(b) != "expected exact bytes" {
+	b, err := os.ReadFile(filepath.Join(dest, "Album", "skip.txt"))
+	if err != nil || string(b) != "selected exact bytes" {
 		t.Fatal("selected file differs", err)
 	}
-	if info, err := os.Stat(filepath.Join(dest, "Album", "KeepEmpty")); err != nil || !info.IsDir() {
+	if info, err := os.Stat(filepath.Join(dest, "Album", "SkipEmpty")); err != nil || !info.IsDir() {
 		t.Fatal("selected directory missing", err)
 	}
-	for _, name := range []string{"skip.txt", "SkipEmpty"} {
+	for _, name := range []string{"keep.txt", "KeepEmpty"} {
 		if _, err := os.Lstat(filepath.Join(dest, "Album", name)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatal("unselected entry created", name, err)
 		}

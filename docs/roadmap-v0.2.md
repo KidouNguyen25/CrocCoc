@@ -2,6 +2,8 @@
 
 Baseline: a597200 (0.1.0-rc.1). Nhánh develop/v0.2.0; không thay đổi main, không tái sử dụng bằng chứng nghiệm thu của bản cũ. Đây là đặc tả mục tiêu, không phải công bố tính năng đã hoàn thành.
 
+**Phạm vi phát hành (quyết định 30/11/2026): chỉ Windows.** CC-210 (Linux/macOS) được hoãn khỏi v0.2.0; không quảng cáo hỗ trợ trên các hệ điều hành đó. Giữ nguyên CC-201–CC-209 và các cổng an toàn. Nghiệm thu Windows trên máy ảo Windows thực sự, với hai endpoint độc lập.
+
 | ID | Yêu cầu | Điều kiện nghiệm thu | Phụ thuộc |
 | --- | --- | --- | --- |
 | CC-201 | Kéo thả native tệp/thư mục | Đường dẫn thật từ host, loại trùng, giữ picker bàn phím; từ chối nguồn không an toàn bằng cùng preflight | Host |
@@ -13,12 +15,12 @@ Baseline: a597200 (0.1.0-rc.1). Nhánh develop/v0.2.0; không thay đổi main, 
 | CC-207 | Resume | Khảo sát protocol Croc đã pin trước; manifest/digest và peer xác thực lại, checkpoint riêng theo phiên, kiểm lại chunk, không publish dở; không tuyên bố resume nếu chỉ restart | Engine, staging |
 | CC-208 | LAN discovery | Opt-in mDNS, TTL, dừng khi tắt; không quảng bá mã hay tên tệp; discovery không xác thực danh tính, nhận vẫn cần consent | Network |
 | CC-209 | Đa phiên | Registry ID/revision riêng, quota bounded, khóa nguồn/đích chống xung đột, cancel từng phiên, cleanup và shutdown toàn bộ an toàn | Engine, platform |
-| CC-210 | Linux/macOS | Adapter filesystem no-follow/no-replace, clipboard fail-closed, process ownership, notifications/keychain; build và QA native trên từng OS | Platform |
+| CC-210 | Linux/macOS — hoãn, ngoài phạm vi v0.2.0 | Không là cổng phát hành v0.2.0; giữ adapter hiện tại fail-closed | Platform |
 
 ## Thiết kế và cổng thực hiện
 
 - Giữ hợp đồng v0.1 trong giai đoạn chuyển tiếp; thêm capability rõ ràng và chỉ mở UI khi host thực sự hỗ trợ.
 - Trước CC-206/207/209: thiết kế registry, lifecycle, khóa tài nguyên, protocol compatibility và retention. Chứng minh reconnect/resume bằng fault injection và hash hai đầu. Không nới staging, pin worker, consent hay giới hạn đường dẫn.
-- Trước CC-210: tách các primitive phụ thuộc OS, kiểm thử symlink/hardlink, race, rename no-replace và crash recovery trên mỗi filesystem mục tiêu. Không thay stub bằng hành vi giả thành công.
+- CC-210 được hoãn; không thay stub ngoài Windows bằng hành vi giả thành công. Các bảo đảm filesystem, process ownership và crash recovery trên Windows vẫn bắt buộc.
 - SRS/ICD/architecture/threat model/RTM và test fixtures cập nhật theo từng thay đổi được review. Một đầu việc tương ứng một commit; CI local trước push, không tự merge main.
-- Gate cuối: E2E Windows ↔ Windows/Linux/macOS, nhiều phiên và xung đột đích, ngắt mạng, reboot, từ chối consent, clipboard, relay riêng, LAN spoof, signature và installer trên từng OS. Không phát hành nếu còn lỗi P0/P1 hoặc thiếu evidence bắt buộc.
+- Gate cuối: E2E Windows ↔ Windows (host ↔ VM hoặc hai VM Windows), nhiều phiên và xung đột đích, ngắt mạng, khởi động lại app/VM, từ chối consent, clipboard, relay riêng, LAN spoof, signature và installer Windows. Ghi rõ môi trường, SHA-256 binary, hash tệp hai đầu và kết quả mỗi ca. Docker Linux/cross-compile/loopback không thay thế nghiệm thu Windows VM. Không phát hành nếu còn lỗi P0/P1 hoặc thiếu evidence bắt buộc.

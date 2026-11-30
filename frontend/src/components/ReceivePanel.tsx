@@ -1,4 +1,5 @@
 import { describeTransferError } from '../utils/transferErrors.ts'
+import { normalizeReceiveCode } from '../utils/receiveCode.ts'
 import { useRef, useState } from 'react'
 import type { TransferUpdate } from '../transfer.ts'
 import { isRunning } from '../transfer.ts'
@@ -17,7 +18,7 @@ interface ReceivePanelProps {
   decisionError: string
   onStartReceive: (code: string, outputDir: string) => Promise<void>
   onSelectReceiveDirectory?: () => Promise<string[]>
-  onDecideReceive?: (accept: boolean) => Promise<void>
+  onDecideReceive?: (accept: boolean, paths?: string[]) => Promise<void>
   onCancel: () => void
   onReset: () => void
 }
@@ -51,7 +52,12 @@ export function ReceivePanel({
     try {
       const text = await navigator.clipboard.readText()
       if (text) {
-        setCode(text.trim())
+        const normalized = normalizeReceiveCode(text)
+        if (!normalized) {
+          setErrorMsg('Lời nhắn chia sẻ không chứa mã CrocCoc hợp lệ.')
+          return
+        }
+        setCode(normalized)
         setErrorMsg('')
         setFeedback('Đã dán mã từ clipboard.')
       }
@@ -83,7 +89,7 @@ export function ReceivePanel({
   const handleStart = async (e?: React.FormEvent) => {
     if (e) e.preventDefault()
     if (busy) return
-    const trimmedCode = code.trim()
+    const trimmedCode = normalizeReceiveCode(code)
     const trimmedDir = outputDir.trim()
 
     if (!trimmedCode) {
@@ -159,7 +165,7 @@ export function ReceivePanel({
             id="receive-code"
             ref={codeInputRef}
             type="text"
-            placeholder="Nhập mã kết nối"
+            placeholder="Nhập mã hoặc dán lời nhắn chia sẻ"
             value={code}
             onChange={(e) => {
               setCode(e.target.value)
@@ -226,22 +232,16 @@ export function ReceivePanel({
 
         <div className="panel-foot">
           <span />
-          {!activeRunning ? (
-            <button
-              className="button primary"
-              type="submit"
-              disabled={busy || (!isMock && (!code.trim() || !outputDir.trim()))}
-            >
-              {isMock ? 'Kiểm tra mã' : 'Nhận tệp'}
-              <svg className="icon" aria-hidden="true">
-                <use href="#i-arrow" />
-              </svg>
-            </button>
-          ) : (
-            <button type="button" className="button danger" onClick={onCancel} disabled={state === 'FINALIZING' || state === 'CANCELLING'}>
-              Hủy phiên
-            </button>
-          )}
+          <button
+            className="button primary"
+            type="submit"
+            disabled={busy || (!isMock && (!normalizeReceiveCode(code) || !outputDir.trim()))}
+          >
+            {activeRunning ? 'Tạo phiên nhận khác' : isMock ? 'Kiểm tra mã' : 'Nhận tệp'}
+            <svg className="icon" aria-hidden="true">
+              <use href="#i-arrow" />
+            </svg>
+          </button>
         </div>
       </form>
 
@@ -276,10 +276,11 @@ export function ReceivePanel({
       {/* Offer dialog when awaiting user decision */}
       {isAwaiting && update?.receiveOffer && (
         <ReceiveOfferDialog
+          key={update.receiveOffer.offerID}
           offer={update.receiveOffer}
-          onDecide={(accept) => {
+          onDecide={(accept, paths) => {
             if (onDecideReceive) {
-              void onDecideReceive(accept)
+              void onDecideReceive(accept, paths)
             } else if (!accept) {
               onCancel()
             }

@@ -29,6 +29,9 @@ type engineSession struct {
 	bytesTotal       int64
 	bytesTransferred int64
 	lastProgressEmit time.Time
+	resumeMu         sync.Mutex
+	resumeCheckpoint *ResumeCheckpoint
+	resumeData       *ResumeSessionData
 }
 
 func manifestTotalBytes(entries []ManifestEntry) int64 {
@@ -41,27 +44,29 @@ func manifestTotalBytes(entries []ManifestEntry) int64 {
 	return total
 }
 
+type transferProgress struct{ transferred, total int64 }
+
 type engineService struct {
 	cfg             EngineServiceConfig
 	worker          *WorkerClient
 	workerPin       *SendSourceLease
 	recoveryErr     error
-	coordinator     Coordinator
+	coordinator     *CoordinatorRegistry
 	shutdownTimeout time.Duration
 
-	mu                      sync.Mutex
-	shuttingDown            bool
-	shutdownDone            chan struct{}
-	preflightContext        context.Context
-	cancelPreflights        context.CancelFunc
-	preflightCount          int
-	preflightDone           chan struct{}
-	destinationProbeRunning bool
-	sessions                map[string]*engineSession
-	sendCode                map[string]string
-	lastProgressID          string
-	lastBytesTransferred    int64
-	lastBytesTotal          int64
+	mu                    sync.Mutex
+	shuttingDown          bool
+	shutdownDone          chan struct{}
+	preflightContext      context.Context
+	cancelPreflights      context.CancelFunc
+	preflightCount        int
+	preflightDone         chan struct{}
+	destinationProbeCount int
+	sessions              map[string]*engineSession
+	resourceLocks         *resourceLockTable
+	sendCode              map[string]string
+	progressHistory       map[string]transferProgress
+	progressHistoryOrder  []string
 }
 
 // NewEngineService creates the Windows backend. It reports unavailable until
@@ -75,7 +80,9 @@ func NewEngineService(config EngineServiceConfig) EngineController {
 	return &engineService{
 		cfg: config, worker: NewWorkerClient(config.WorkerPath),
 		workerPin: workerPin, recoveryErr: recoveryErr,
-		sessions: make(map[string]*engineSession), sendCode: make(map[string]string),
+		coordinator: NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit),
+		sessions:    make(map[string]*engineSession), sendCode: make(map[string]string),
+		resourceLocks: newResourceLockTable(),
 	}
 }
 
@@ -115,12 +122,15 @@ func (s *engineService) beginPreflight() (context.Context, context.CancelFunc, e
 	if s.shuttingDown || s.worker == nil || s.workerPin == nil || s.cfg.RelayAddress == "" || s.cfg.RelayPassword == "" {
 		return nil, nil, ErrWorkerUnavailable
 	}
-	// The current host exposes a single session. Refuse concurrent expensive
-	// preparations and retain the admission gate while cleanup is pending.
-	if s.preflightCount != 0 || len(s.sessions) != 0 {
+	// Admit a bounded number of independent preparations. Cleanup-pending
+	// sessions continue to consume capacity and retain their resource locks.
+	if s.preflightCount >= DefaultMaxConcurrentTransfers ||
+		len(s.sessions)+s.preflightCount >= DefaultMaxConcurrentTransfers {
 		return nil, nil, ErrBusy
 	}
-	s.preflightDone = make(chan struct{})
+	if s.preflightCount == 0 {
+		s.preflightDone = make(chan struct{})
+	}
 	if s.preflightContext == nil {
 		s.preflightContext, s.cancelPreflights = context.WithCancel(context.Background())
 	}
@@ -132,11 +142,23 @@ func (s *engineService) beginPreflight() (context.Context, context.CancelFunc, e
 func (s *engineService) endPreflight() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.preflightCount <= 0 {
+		return
+	}
 	s.preflightCount--
-	if s.preflightCount == 0 {
+	if s.preflightCount == 0 && s.preflightDone != nil {
 		close(s.preflightDone)
 		s.preflightDone = nil
 	}
+}
+
+// acquireResourceLocksLocked is called while s.mu is held, making resource
+// reservation atomic with session registration and shutdown admission.
+func (s *engineService) acquireResourceLocksLocked(id string, paths []string) error {
+	if s.resourceLocks == nil {
+		s.resourceLocks = newResourceLockTable()
+	}
+	return s.resourceLocks.Acquire(id, paths)
 }
 
 func (s *engineService) StartSend(paths []string) (string, error) {
@@ -198,10 +220,19 @@ func (s *engineService) StartSend(paths []string) (string, error) {
 		_ = sources.Close()
 		return "", err
 	}
+	if err := s.acquireResourceLocksLocked(started.TransferID, paths); err != nil {
+		s.coordinator.Discard(started.TransferID)
+		s.mu.Unlock()
+		_ = sources.Close()
+		return "", err
+	}
 	waiting, ok := s.coordinator.Advance(started.TransferID, WaitingForPeer)
 	if !ok {
 		_, _ = s.coordinator.Fail(started.TransferID, ErrWorkerProtocol)
 		_ = s.coordinator.Release(started.TransferID)
+		if s.resourceLocks != nil {
+			s.resourceLocks.Release(started.TransferID)
+		}
 		s.mu.Unlock()
 		_ = sources.Close()
 		return "", ErrWorkerProtocol
@@ -215,15 +246,21 @@ func (s *engineService) StartSend(paths []string) (string, error) {
 		sources:    sources,
 		bytesTotal: manifestTotalBytes(manifest),
 	}
+	session.resumeData = &ResumeSessionData{
+		Role: ResumeRoleSend, ConnectionCode: code,
+		RelayAddress: session.relayAddress, RelayPassword: session.relayPassword,
+		SourcePaths: append([]string(nil), paths...),
+		Manifest:    append([]ManifestEntry(nil), manifest...),
+	}
 	s.sessions[session.id] = session
 	s.sendCode[session.id] = code
 	s.mu.Unlock()
 	s.emit(waiting, "", code)
-	go s.runSend(ctx, session, code, paths, digest)
+	go s.runSend(ctx, session, code, paths, digest, "")
 	return session.id, nil
 }
 
-func (s *engineService) runSend(ctx context.Context, session *engineSession, code string, paths []string, manifestDigest string) {
+func (s *engineService) runSend(ctx context.Context, session *engineSession, code string, paths []string, manifestDigest, resumeRoom string) {
 	defer close(session.done)
 	id := session.id
 	payloadStarted := false
@@ -231,13 +268,16 @@ func (s *engineService) runSend(ctx context.Context, session *engineSession, cod
 		current, ok := s.coordinator.Snapshot(id)
 		return ok && current.State == WaitingForPeer && !payloadStarted
 	}, func() error {
-		return s.worker.send(ctx, code, session.relayAddress, session.relayPassword, paths, manifestDigest, func() {
-			payloadStarted = true
-			s.markSendTransferring(id)
-		}, func(delta int64) {
-			payloadStarted = true
-			s.recordProgress(id, delta)
-		})
+		return s.worker.SendResumable(ctx, code, session.relayAddress, session.relayPassword,
+			paths, manifestDigest, resumeRoom,
+			func(metadata ResumeMetadata) error { return s.persistResumeMetadata(session, metadata) },
+			func() {
+				payloadStarted = true
+				s.markSendTransferring(id)
+			}, func(delta int64) {
+				payloadStarted = true
+				s.recordProgress(id, delta)
+			})
 	}, relayRetryDelays())
 	cleanupPending := errors.Is(err, ErrWorkerCleanupPending)
 	s.mu.Lock()
@@ -275,6 +315,10 @@ func (s *engineService) runSend(ctx context.Context, session *engineSession, cod
 	} else {
 		s.failSession(id, err)
 	}
+	if current, ok := s.coordinator.Snapshot(id); ok && current.State == Completed {
+		// A published transfer must not remain resumable.
+		_ = s.deleteResumeCheckpoint(session)
+	}
 	s.releaseSession(id)
 }
 
@@ -284,26 +328,26 @@ func (s *engineService) markSendTransferring(id string) {
 	}
 }
 
-// A timed-out native filesystem call can outlive its caller. Keep at most
-// one detached read-only destination probe until the OS actually returns.
-// It owns no worker pin or writable staging and cannot start a transfer.
+// A timed-out native filesystem call can outlive its caller. Keep a bounded
+// number of detached read-only destination probes until the OS returns. They
+// own no worker pin or writable staging and cannot start a transfer.
 func (s *engineService) startDestinationProbe(dir string, probe func(string) error) (<-chan error, error) {
 	s.mu.Lock()
 	if s.shuttingDown {
 		s.mu.Unlock()
 		return nil, ErrWorkerUnavailable
 	}
-	if s.destinationProbeRunning {
+	if s.destinationProbeCount >= DefaultMaxConcurrentTransfers {
 		s.mu.Unlock()
 		return nil, ErrBusy
 	}
-	s.destinationProbeRunning = true
+	s.destinationProbeCount++
 	s.mu.Unlock()
 	done := make(chan error, 1)
 	go func() {
 		err := probe(dir)
 		s.mu.Lock()
-		s.destinationProbeRunning = false
+		s.destinationProbeCount--
 		s.mu.Unlock()
 		done <- err
 	}()
@@ -356,10 +400,18 @@ func (s *engineService) StartReceive(code, outputDir string) (string, error) {
 		s.mu.Unlock()
 		return "", err
 	}
+	if err := s.acquireResourceLocksLocked(started.TransferID, []string{outputDir}); err != nil {
+		s.coordinator.Discard(started.TransferID)
+		s.mu.Unlock()
+		return "", err
+	}
 	waiting, ok := s.coordinator.Advance(started.TransferID, WaitingForPeer)
 	if !ok {
 		_, _ = s.coordinator.Fail(started.TransferID, ErrWorkerProtocol)
 		_ = s.coordinator.Release(started.TransferID)
+		if s.resourceLocks != nil {
+			s.resourceLocks.Release(started.TransferID)
+		}
 		s.mu.Unlock()
 		return "", ErrWorkerProtocol
 	}
@@ -386,7 +438,7 @@ func (s *engineService) runReceive(ctx context.Context, session *engineSession, 
 	decide := func(offer ReceiveOffer) (bool, string, error) {
 		offerSeen = true
 		preparationStarted := time.Now()
-		pending, snapshot, presentedOffer, err := presentNativeReceiveOfferWithID(&s.coordinator, session.id, outputDir, offerToManifest(offer), offer.OfferID, offer.Selective)
+		pending, snapshot, presentedOffer, err := presentNativeReceiveOfferWithID(s.coordinator.For(session.id), session.id, outputDir, offerToManifest(offer), offer.OfferID, offer.Selective)
 		if err != nil {
 			return false, "", err
 		}
@@ -434,6 +486,16 @@ func (s *engineService) runReceive(ctx context.Context, session *engineSession, 
 			s.mu.Lock()
 			session.stage = stage
 			s.mu.Unlock()
+			// Keep the resume record backend-only. It is encrypted by the native
+			// platform store only after Croc reports PAKE-authenticated peer metadata.
+			session.resumeMu.Lock()
+			session.resumeData = &ResumeSessionData{
+				Role: ResumeRoleReceive, ConnectionCode: code,
+				RelayAddress: session.relayAddress, RelayPassword: session.relayPassword,
+				DestinationPath: outputDir, StageJournalPath: stage.JournalPath(),
+				Manifest: append([]ManifestEntry(nil), pending.entries...),
+			}
+			session.resumeMu.Unlock()
 			s.emit(active, "", "")
 			return true, stage.PayloadPath(), nil
 		case <-timer.C:
@@ -453,8 +515,11 @@ func (s *engineService) runReceive(ctx context.Context, session *engineSession, 
 		current, ok := s.coordinator.Snapshot(session.id)
 		return ok && current.State == WaitingForPeer && !offerSeen
 	}, func() error {
-		return s.worker.ReceiveAndContinueSelected(ctx, code, session.relayAddress, session.relayPassword, decide,
-			func(delta int64) { s.recordProgress(session.id, delta) }, func() []ManifestEntry { return selectedEntries })
+		return s.worker.ReceiveAndContinueResumable(ctx, code, session.relayAddress, session.relayPassword, "", decide,
+			func(delta int64) { s.recordProgress(session.id, delta) },
+			func(metadata ResumeMetadata) error { return s.persistResumeMetadata(session, metadata) },
+			func(path string, blockIndex int) error { return s.persistResumeBlock(session, path, blockIndex) },
+			func() []ManifestEntry { return selectedEntries })
 	}, relayRetryDelays())
 	s.mu.Lock()
 	stage := session.stage
@@ -465,13 +530,16 @@ func (s *engineService) runReceive(ctx context.Context, session *engineSession, 
 			s.finishReceiveSession(session.id, adoptErr, false, !recoverClosedStage(stage, pending))
 			return
 		}
-		final, result, finalErr := FinalizeNativeReceive(&s.coordinator, session.id, pending.lease, stage, pending.entries,
+		final, result, finalErr := FinalizeNativeReceive(s.coordinator.For(session.id), session.id, pending.lease, stage, pending.entries,
 			func(finalizing SessionSnapshot) { s.emit(finalizing, "", "") })
 		if finalErr != nil {
 			s.finishReceiveSession(session.id, finalErr, result.Partial || len(result.Published) > 0, !recoverClosedStage(stage, pending))
 		} else {
 			s.emit(final, "", "")
 			_ = result
+			// The payload has been audited and published; remove its encrypted
+			// reconnect capability so a completed transfer cannot be replayed.
+			_ = s.deleteResumeCheckpoint(session)
 			// FinalizeNativeReceive has already released the coordinator.
 			// A newly admitted session may replace recent before we get here.
 			// Do not rely on a second Snapshot lookup to drop this map entry.
@@ -580,13 +648,13 @@ func (s *engineService) GetReceiveOffer(id string) (ReceiveOffer, bool) {
 
 // ActiveTransferSnapshot is internal to the native host; it carries no code.
 func (s *engineService) ActiveTransferSnapshot() (SessionSnapshot, bool) {
-	c := &s.coordinator
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.active == nil {
-		return SessionSnapshot{}, false
-	}
-	return cloneSessionSnapshot(*c.active), true
+	return s.coordinator.ActiveSnapshot()
+}
+
+// ActiveTransferSnapshots returns independent immutable snapshots for all
+// sessions which still own engine resources.
+func (s *engineService) ActiveTransferSnapshots() []SessionSnapshot {
+	return s.coordinator.ActiveSnapshots()
 }
 
 func (s *engineService) GetTransferSnapshot(id string) (SessionSnapshot, bool) {
@@ -627,11 +695,12 @@ func (s *engineService) GetTransferUpdate(id string) (Update, bool) {
 func (s *engineService) CancelTransfer(id string) (bool, error) {
 	s.mu.Lock()
 	session := s.sessions[id]
+	coordinator := s.coordinator.For(id)
 	s.mu.Unlock()
-	if session == nil {
+	if session == nil || coordinator == nil {
 		return false, nil
 	}
-	snapshot, ok := s.coordinator.Cancel(id)
+	snapshot, ok := coordinator.Cancel(id)
 	if !ok {
 		return false, nil
 	}
@@ -878,8 +947,8 @@ func (s *engineService) progressFields(id string, completed bool) (string, strin
 	var transferred, total int64
 	if session := s.sessions[id]; session != nil {
 		transferred, total = session.bytesTransferred, session.bytesTotal
-	} else if s.lastProgressID == id {
-		transferred, total = s.lastBytesTransferred, s.lastBytesTotal
+	} else if archived, ok := s.progressHistory[id]; ok {
+		transferred, total = archived.transferred, archived.total
 	}
 	if total <= 0 {
 		return "", ""
@@ -907,17 +976,37 @@ func (s *engineService) releaseSession(id string) {
 // forgetSession is also used when the receive finalizer already called
 // Coordinator.Release; there may no longer be a recent snapshot for id.
 func (s *engineService) forgetSession(id string, completed bool) {
+	// Receive finalization may have called Coordinator.Release directly.
+	// Archive only after the finalizer has conclusively released its resources.
+	_ = s.coordinator.Archive(id)
 	s.mu.Lock()
 	if session := s.sessions[id]; session != nil {
-		s.lastProgressID = id
-		s.lastBytesTransferred = session.bytesTransferred
-		s.lastBytesTotal = session.bytesTotal
-		if completed && session.bytesTotal > 0 {
-			s.lastBytesTransferred = session.bytesTotal
+		if s.progressHistory == nil {
+			s.progressHistory = make(map[string]transferProgress)
+		}
+		progress := transferProgress{transferred: session.bytesTransferred, total: session.bytesTotal}
+		if completed && progress.total > 0 {
+			progress.transferred = progress.total
+		}
+		for i, oldID := range s.progressHistoryOrder {
+			if oldID == id {
+				s.progressHistoryOrder = append(s.progressHistoryOrder[:i], s.progressHistoryOrder[i+1:]...)
+				break
+			}
+		}
+		s.progressHistory[id] = progress
+		s.progressHistoryOrder = append(s.progressHistoryOrder, id)
+		for len(s.progressHistoryOrder) > DefaultTransferHistoryLimit {
+			oldest := s.progressHistoryOrder[0]
+			delete(s.progressHistory, oldest)
+			s.progressHistoryOrder = s.progressHistoryOrder[1:]
 		}
 	}
 	delete(s.sessions, id)
 	delete(s.sendCode, id)
+	if s.resourceLocks != nil {
+		s.resourceLocks.Release(id)
+	}
 	s.mu.Unlock()
 }
 

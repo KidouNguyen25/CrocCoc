@@ -1000,3 +1000,11 @@ main {
     transition: none !important;
   }
 }
+/* Native Wails file drop zone (also accepts additional files in a populated queue). */
+.native-drop-target { --wails-drop-target: drop; }
+.native-drop-target.wails-drop-target-active { outline: 2px dashed currentColor; outline-offset: -4px; }
+.relay-settings { display: grid; gap: 10px; margin: 16px 0; padding: 14px 0; border-block: 1px solid var(--rule); }
+.relay-field { display: grid; gap: 6px; font-size: 13px; }
+.relay-field input, .relay-field select { min-width: 0; width: 100%; padding: 9px; border: 1px solid var(--rule); border-radius: 8px; color: inherit; background: transparent; font: inherit; }
+.relay-settings .button { justify-self: start; }
+.lan-toggle { display:flex; align-items:center; gap:8px; }

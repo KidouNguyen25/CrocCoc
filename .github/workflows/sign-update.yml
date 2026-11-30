@@ -1,0 +1,73 @@
+name: Sign verified stable update
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version matching selected vMAJOR.MINOR.PATCH tag
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: croccoc-update-signing
+  cancel-in-progress: false
+jobs:
+  sign:
+    runs-on: windows-2025
+    environment: release-signing
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.21.0'
+      - name: Download reviewed stable release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:VERSION -notmatch '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$' -or $env:GITHUB_REF -cne "refs/tags/v$env:VERSION") { throw 'Select the exact stable release tag.' }
+          $name = "CrocCoc-$env:VERSION-win64"
+          New-Item -ItemType Directory -Path release -Force | Out-Null
+          gh release download "v$env:VERSION" --repo KidouNguyen25/CrocCoc --pattern "$name.zip" --pattern "$name-setup.exe" --pattern "download-SHA256SUMS.txt" --dir release
+          if ($LASTEXITCODE -ne 0) { throw 'Missing stable release assets.' }
+          # Validate names before extraction; the signing key is not available in this step.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $allowed = @('CrocCoc.exe','bin/croccoc-engine.exe','LICENSE','THIRD_PARTY_LICENSES.txt','README.txt','sbom-go.cdx.json','sbom-frontend.cdx.json','SHA256SUMS.txt','release-manifest.json')
+          $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path "release/$name.zip").Path)
+          $seen = @{}
+          [long]$total = 0
+          try {
+            foreach ($entry in $zip.Entries) {
+              $rel = $entry.FullName.Replace('\','/')
+              if ($seen.ContainsKey($rel)) { throw 'Duplicate ZIP entry.' }
+              $seen[$rel] = $true
+              if ($rel -ceq 'bin/' -and $entry.Length -eq 0) { continue }
+              if ($allowed -cnotcontains $rel -or $entry.Length -gt 536870912) { throw 'Unexpected ZIP entry.' }
+              $total += $entry.Length
+              if ($total -gt 536870912) { throw 'ZIP exceeds size limit.' }
+            }
+            foreach ($rel in $allowed) {
+              if (-not $seen.ContainsKey($rel)) { throw 'Incomplete update ZIP.' }
+            }
+          } finally { $zip.Dispose() }
+          Expand-Archive -LiteralPath "release/$name.zip" -DestinationPath "release/$name"
+      - name: Verify signed final bytes and sign update descriptor
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+          SIGNER: ${{ vars.CROCCOC_SIGNER_THUMBPRINT }}
+          WORKER_SIGNER: ${{ vars.CROCCOC_WORKER_SIGNER_THUMBPRINT }}
+          CROCCOC_UPDATE_SIGNING_KEY: ${{ secrets.CROCCOC_UPDATE_SIGNING_KEY }}
+        run: |
+          ./scripts/sign-update-release.ps1 -Version $env:VERSION -ExpectedSignerThumbprint $env:SIGNER -ExpectedWorkerSignerThumbprint $env:WORKER_SIGNER
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: update-descriptor-${{ inputs.version }}
+          path: |
+            release/update-windows-amd64.json
+            release/update-windows-amd64.sig
+          if-no-files-found: error

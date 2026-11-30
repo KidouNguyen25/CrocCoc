@@ -70,13 +70,26 @@ try {
     $env:GOOS = "windows"
     Set-Location $PSScriptRoot
     Invoke-Native $go @("test", "-modfile=$modPath", "-trimpath", "-buildvcs=false", "-tags", "croc_no_tailcat", "./...")
-    Invoke-Native $go @("test", "-modfile=$modPath", "-trimpath", "-buildvcs=false", "-tags", "croc_no_tailcat", "-run", "^TestCrocCocSelectedReceiveLoopback$", "-count=1", "github.com/schollz/croc/v11/src/croc")
+    $loopbackLog = & $go test "-modfile=$modPath" -trimpath -buildvcs=false -tags croc_no_tailcat -run "^TestCrocCocManifestOnlyLoopback$" -count=1 -timeout=60s -v github.com/schollz/croc/v11/src/croc
+    $loopbackExit = $LASTEXITCODE
+    $loopbackLog | Write-Output
+    if ($loopbackExit -ne 0 -or -not ($loopbackLog -match '^--- PASS: TestCrocCocManifestOnlyLoopback ')) {
+        throw "Required manifest loopback test did not pass."
+    }
+    Invoke-Native $go @("test", "-modfile=$modPath", "-trimpath", "-buildvcs=false", "-tags", "croc_no_tailcat", "-run", "^TestCrocCoc(ResumeHooksAndBundleSafety|ReceiveChunkHookDisablesBundleAndIsRetained)$", "-count=1", "-timeout=60s", "github.com/schollz/croc/v11/src/croc")
     Invoke-Native $go @("build", "-modfile=$modPath", "-trimpath", "-buildvcs=false", "-tags", "croc_no_tailcat", "-o", $outputPath, ".")
     if ($Candidate) {
         # Exercise the exact executable via the host's WorkerClient and a
         # private loopback relay before scanning or reporting its digest.
         $env:CROCCOC_TEST_CANDIDATE = (Resolve-Path -LiteralPath $outputPath).Path
-        Invoke-Native $go @("test", "-modfile=$modPath", "-trimpath", "-buildvcs=false", "-tags", "croc_no_tailcat", "-run", "^TestWorkerCandidateSelectiveIPC$", "-count=1", "./...")
+        $candidateLog = & $go test "-modfile=$modPath" -trimpath -buildvcs=false -tags croc_no_tailcat -run "^TestWorkerCandidate(Selective|InterruptedResume)IPC$" -count=1 -timeout=120s -v ./...
+        $candidateExit = $LASTEXITCODE
+        $candidateLog | Write-Output
+        if ($candidateExit -ne 0 -or
+            -not ($candidateLog -match '^--- PASS: TestWorkerCandidateSelectiveIPC ') -or
+            -not ($candidateLog -match '^--- PASS: TestWorkerCandidateInterruptedResumeIPC ')) {
+            throw "Required candidate IPC tests did not pass."
+        }
     }
     if (-not $SkipVulnScan) {
         # Scan the exact compiled worker executable (including patched Croc and stdlib).

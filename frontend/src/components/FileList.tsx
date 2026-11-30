@@ -29,7 +29,7 @@ export function FileList({ items, onRemove, disabled = false }: FileListProps) {
             <span title={item.path || item.name}>{item.name}</span>
           </span>
           <span className="file-meta">
-            {item.size !== undefined && item.size > 0 ? formatBytes(item.size) : '0 B'}
+            {item.size !== undefined ? formatBytes(item.size) : '—'}
           </span>
           <button
             type="button"

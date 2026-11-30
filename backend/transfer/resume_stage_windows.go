@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows && !croc_no_tailcat
 
 package transfer
 
@@ -416,6 +416,90 @@ func (s *ReceiveStage) ReconcileResumeStage(checkpoint ResumeCheckpoint, peerHin
 		closeParents()
 	}
 	return verifiedBytes, nil
+}
+
+// MarkResumeBlock hashes one worker-confirmed completed block from the
+// already-opened native stage. The worker never supplies a trusted hash.
+func (s *ReceiveStage) MarkResumeBlock(checkpoint *ResumeCheckpoint, path string, blockIndex int) error {
+	if s == nil || checkpoint == nil {
+		return ErrResumeCheckpoint
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stage == 0 || s.payload == 0 || !s.prepared || s.resume ||
+		s.ownership.Status != "prepared" || checkpoint.TransferID != s.ownership.TransferID {
+		return ErrResumeCheckpoint
+	}
+	manifest := make([]ManifestEntry, 0, len(s.allowed))
+	for _, entry := range s.allowed {
+		manifest = append(manifest, entry)
+	}
+	if err := ValidateResumeCheckpoint(*checkpoint, manifest, checkpoint.PeerHint, nowUTC()); err != nil {
+		return ErrResumeCheckpoint
+	}
+	parts, ok := safeRelativePath(path)
+	if !ok || strings.Join(parts, "/") != path {
+		return ErrUnsafeOffer
+	}
+	entry, exists := s.allowed[strings.ToUpper(path)]
+	if !exists || entry.Directory || blockIndex < 0 {
+		return ErrResumeCheckpoint
+	}
+	parent, closeParents, err := s.openStageParent(parts[:len(parts)-1])
+	if err != nil {
+		return err
+	}
+	defer closeParents()
+	file, err := openChildPayloadFileForHash(parent, parts[len(parts)-1], s.ownership.Stage.VolumeSerial)
+	if err != nil {
+		return ErrUnsafeStorage
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.Size() != entry.SizeBytes {
+		return ErrUnsafeStorage
+	}
+	if err := MarkResumeBlock(checkpoint, path, blockIndex, file); err != nil {
+		return err
+	}
+	return nil
+}
+
+func openChildPayloadFileForHash(parent windows.Handle, name string, volume uint32) (*os.File, error) {
+	if !safeWindowsComponent(name) {
+		return nil, ErrUnsafeStorage
+	}
+	unicodeName, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return nil, ErrUnsafeStorage
+	}
+	attributes := windows.OBJECT_ATTRIBUTES{
+		Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
+		RootDirectory: parent, ObjectName: unicodeName,
+		Attributes: windows.OBJ_CASE_INSENSITIVE,
+	}
+	var handle windows.Handle
+	var iosb windows.IO_STATUS_BLOCK
+	err = windows.NtCreateFile(&handle,
+		windows.FILE_READ_DATA|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE,
+		&attributes, &iosb, nil, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		windows.FILE_OPEN,
+		windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT,
+		0, 0)
+	runtime.KeepAlive(unicodeName)
+	if err != nil {
+		return nil, ErrUnsafeStorage
+	}
+	var info windows.ByHandleFileInformation
+	if windows.GetFileInformationByHandle(handle, &info) != nil ||
+		info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 ||
+		info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+		info.VolumeSerialNumber != volume || info.NumberOfLinks != 1 {
+		_ = windows.CloseHandle(handle)
+		return nil, ErrUnsafeStorage
+	}
+	return os.NewFile(uintptr(handle), name), nil
 }
 
 func openChildPayloadFileForResume(parent windows.Handle, name string, volume uint32) (*os.File, error) {

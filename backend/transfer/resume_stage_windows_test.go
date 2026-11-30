@@ -177,6 +177,7 @@ func TestReceiveStageResumeRejectsPayloadDirectoryReplacement(t *testing.T) {
 	}
 	data := ResumeSessionData{
 		Role: ResumeRoleReceive, ConnectionCode: "resume-test-code",
+		RelayAddress: "relay.example.test:9009", RelayPassword: "relay-secret",
 		DestinationPath: destination, StageJournalPath: journalPath,
 		Manifest: entries,
 	}

@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -40,8 +42,13 @@ func TestReceiveFailureWithOwnedStageKeepsServiceBusy(t *testing.T) {
 	if !ok || snapshot.State != Failed || !snapshot.PartialOutput || !snapshot.CleanupPending {
 		t.Fatalf("terminal snapshot lost recovery state: %+v", snapshot)
 	}
+	for i := 1; i < DefaultMaxConcurrentTransfers; i++ {
+		if _, err := service.coordinator.Begin(); err != nil {
+			t.Fatalf("independent session %d rejected: %v", i, err)
+		}
+	}
 	if _, err := service.coordinator.Begin(); !errors.Is(err, ErrBusy) {
-		t.Fatalf("new session admitted while staging needs recovery: %v", err)
+		t.Fatalf("capacity exceeded while staging needs recovery: %v", err)
 	}
 	if len(*updates) != 1 || !(*updates)[0].CleanupPending || !(*updates)[0].PartialOutput {
 		t.Fatalf("terminal update lost recovery flags: %+v", *updates)
@@ -60,8 +67,10 @@ func TestReceiveFailureWithoutOwnedStageReleasesService(t *testing.T) {
 func TestSendTransferStartAdvancesCoordinatorOnce(t *testing.T) {
 	updates := new([]Update)
 	service := &engineService{
-		cfg:      EngineServiceConfig{EventSink: func(update Update) { *updates = append(*updates, update) }},
-		sessions: make(map[string]*engineSession),
+		cfg:           EngineServiceConfig{EventSink: func(update Update) { *updates = append(*updates, update) }},
+		coordinator:   NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit),
+		resourceLocks: newResourceLockTable(),
+		sessions:      make(map[string]*engineSession),
 	}
 	started, err := service.coordinator.Begin()
 	if err != nil {
@@ -91,8 +100,13 @@ func TestWorkerCleanupPendingKeepsCoordinatorBusy(t *testing.T) {
 	if !ok || snapshot.State != Failed || !snapshot.CleanupPending {
 		t.Fatalf("worker cleanup state lost: %+v", snapshot)
 	}
+	for i := 1; i < DefaultMaxConcurrentTransfers; i++ {
+		if _, err := service.coordinator.Begin(); err != nil {
+			t.Fatalf("independent session %d rejected: %v", i, err)
+		}
+	}
 	if _, err := service.coordinator.Begin(); !errors.Is(err, ErrBusy) {
-		t.Fatalf("new session admitted before worker cleanup: %v", err)
+		t.Fatalf("capacity exceeded before worker cleanup: %v", err)
 	}
 	if len(*updates) != 1 || (*updates)[0].State != Failed || !(*updates)[0].CleanupPending {
 		t.Fatalf("cleanup failure emitted wrong terminal update: %+v", *updates)
@@ -224,9 +238,11 @@ func TestEngineServiceReportsOnlyPinnedWorkerAvailable(t *testing.T) {
 func TestCancelTransferEmitsCancellingAndRecordProgressAdvancesRevision(t *testing.T) {
 	updates := new([]Update)
 	service := &engineService{
-		cfg:      EngineServiceConfig{EventSink: func(update Update) { *updates = append(*updates, update) }},
-		sessions: make(map[string]*engineSession),
-		sendCode: make(map[string]string),
+		cfg:           EngineServiceConfig{EventSink: func(update Update) { *updates = append(*updates, update) }},
+		coordinator:   NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit),
+		resourceLocks: newResourceLockTable(),
+		sessions:      make(map[string]*engineSession),
+		sendCode:      make(map[string]string),
 	}
 	started, err := service.coordinator.Begin()
 	if err != nil {
@@ -274,6 +290,8 @@ func TestShutdownWaitsForActiveSessionBeforeReleasingWorkerPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := &engineService{
+		coordinator:     NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit),
+		resourceLocks:   newResourceLockTable(),
 		workerPin:       pin,
 		shutdownTimeout: 2 * time.Second,
 		sessions:        make(map[string]*engineSession),
@@ -331,6 +349,8 @@ func TestShutdownKeepsWorkerPinLockedWhenSessionTimesOut(t *testing.T) {
 	defer pin.Close()
 
 	service := &engineService{
+		coordinator:     NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit),
+		resourceLocks:   newResourceLockTable(),
 		workerPin:       pin,
 		shutdownTimeout: 40 * time.Millisecond,
 		sessions:        make(map[string]*engineSession),
@@ -357,8 +377,10 @@ func TestShutdownKeepsWorkerPinLockedWhenSessionTimesOut(t *testing.T) {
 
 func TestGetTransferUpdateExposesCodeOnlyWhileWaitingForPeer(t *testing.T) {
 	service := &engineService{
-		sessions: make(map[string]*engineSession),
-		sendCode: make(map[string]string),
+		coordinator:   NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit),
+		resourceLocks: newResourceLockTable(),
+		sessions:      make(map[string]*engineSession),
+		sendCode:      make(map[string]string),
 	}
 	started, err := service.coordinator.Begin()
 	if err != nil {
@@ -411,7 +433,10 @@ func TestFinalizePublishFailurePreservesErrorInEventAndSnapshot(t *testing.T) {
 
 	updates := new([]Update)
 	service := &engineService{
-		cfg: EngineServiceConfig{EventSink: func(update Update) { *updates = append(*updates, update) }},
+		cfg:           EngineServiceConfig{EventSink: func(update Update) { *updates = append(*updates, update) }},
+		coordinator:   NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit),
+		resourceLocks: newResourceLockTable(),
+		sessions:      make(map[string]*engineSession),
 	}
 	started, err := service.coordinator.Begin()
 	if err != nil {
@@ -423,7 +448,7 @@ func TestFinalizePublishFailurePreservesErrorInEventAndSnapshot(t *testing.T) {
 		}
 	}
 
-	failed, result, err := FinalizeNativeReceive(&service.coordinator, started.TransferID, lease, stage, entries)
+	failed, result, err := FinalizeNativeReceive(service.coordinator.For(started.TransferID), started.TransferID, lease, stage, entries)
 	if !errors.Is(err, ErrPublishFailed) || failed.State != Failed || failed.Error == nil || failed.Error.Code != "PUBLISH_FAILED" {
 		t.Fatalf("publish failure was not stored in coordinator: snapshot=%+v err=%v", failed, err)
 	}
@@ -457,6 +482,8 @@ func pinnedEngineServiceFixture(t *testing.T, shutdownTimeout time.Duration) (*e
 	}
 	t.Cleanup(func() { _ = pin.Close() })
 	return &engineService{
+		coordinator:   NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit),
+		resourceLocks: newResourceLockTable(),
 		cfg: EngineServiceConfig{
 			WorkerPath: workerPath, RelayAddress: "relay.example.test:9009", RelayPassword: "fixture",
 		},
@@ -555,6 +582,8 @@ func TestShutdownPreflightDrainTimeoutKeepsWorkerPin(t *testing.T) {
 
 func TestConcurrentShutdownCallersWaitForSharedCompletion(t *testing.T) {
 	service := &engineService{
+		coordinator:     NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit),
+		resourceLocks:   newResourceLockTable(),
 		shutdownTimeout: time.Second,
 		sessions:        make(map[string]*engineSession),
 		sendCode:        make(map[string]string),
@@ -628,6 +657,8 @@ func TestConcurrentShutdownCallersWaitForSharedCompletion(t *testing.T) {
 func TestRunSendWorkerSuccessAfterCancelFinishesCancelled(t *testing.T) {
 	updates := new([]Update)
 	service := &engineService{
+		coordinator:   NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit),
+		resourceLocks: newResourceLockTable(),
 		cfg: EngineServiceConfig{
 			RelayAddress: "relay.example.test:9009", RelayPassword: "fixture",
 			EventSink: func(update Update) { *updates = append(*updates, update) },
@@ -656,7 +687,7 @@ func TestRunSendWorkerSuccessAfterCancelFinishesCancelled(t *testing.T) {
 		id: waiting.TransferID, done: make(chan struct{}), sources: &SendSourceLease{},
 	}
 	service.sessions[session.id] = session
-	go service.runSend(ctx, session, "test-code", []string{"source.txt"}, strings.Repeat("a", 64))
+	go service.runSend(ctx, session, "test-code", []string{"source.txt"}, strings.Repeat("a", 64), "")
 	select {
 	case <-session.done:
 	case <-time.After(6 * time.Second):
@@ -682,9 +713,11 @@ func TestFinalizeNativeReceiveEmitsFinalizingAndCompletedByteMetrics(t *testing.
 	lease, stage, _ := publishFixture(t, entries)
 	updates := new([]Update)
 	service := &engineService{
-		cfg:      EngineServiceConfig{EventSink: func(update Update) { *updates = append(*updates, update) }},
-		sessions: make(map[string]*engineSession),
-		sendCode: make(map[string]string),
+		cfg:           EngineServiceConfig{EventSink: func(update Update) { *updates = append(*updates, update) }},
+		coordinator:   NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit),
+		resourceLocks: newResourceLockTable(),
+		sessions:      make(map[string]*engineSession),
+		sendCode:      make(map[string]string),
 	}
 	started, err := service.coordinator.Begin()
 	if err != nil {
@@ -700,7 +733,7 @@ func TestFinalizeNativeReceiveEmitsFinalizingAndCompletedByteMetrics(t *testing.
 	}
 
 	completed, _, err := FinalizeNativeReceive(
-		&service.coordinator, started.TransferID, lease, stage, entries,
+		service.coordinator.For(started.TransferID), started.TransferID, lease, stage, entries,
 		func(finalizing SessionSnapshot) { service.emit(finalizing, "", "") },
 	)
 	if err != nil || completed.State != Completed {
@@ -721,8 +754,8 @@ func TestFinalizeNativeReceiveEmitsFinalizingAndCompletedByteMetrics(t *testing.
 }
 
 func TestActiveTransferSnapshotNeverReturnsReleasedSession(t *testing.T) {
-	var service engineService
-	c := &service.coordinator
+	service := engineService{coordinator: NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit)}
+	c := service.coordinator
 	if _, ok := service.ActiveTransferSnapshot(); ok {
 		t.Fatal("empty coordinator reported active")
 	}
@@ -748,56 +781,70 @@ func TestActiveTransferSnapshotNeverReturnsReleasedSession(t *testing.T) {
 	}
 }
 
-func TestSingleSessionPreflightAdmissionIsBounded(t *testing.T) {
+func TestConcurrentPreflightAdmissionIsBounded(t *testing.T) {
 	service, _ := pinnedEngineServiceFixture(t, time.Second)
-	_, cancel, err := service.beginPreflight()
-	if err != nil {
-		t.Fatal(err)
+	cancels := make([]context.CancelFunc, 0, DefaultMaxConcurrentTransfers)
+	for i := 0; i < DefaultMaxConcurrentTransfers; i++ {
+		_, cancel, err := service.beginPreflight()
+		if err != nil {
+			t.Fatalf("preflight %d rejected: %v", i, err)
+		}
+		cancels = append(cancels, cancel)
 	}
-	defer cancel()
 	if _, _, err := service.beginPreflight(); !errors.Is(err, ErrBusy) {
-		t.Fatalf("concurrent preparation admitted: %v", err)
+		t.Fatalf("preflight limit not enforced: %v", err)
 	}
-	service.endPreflight()
+	for range cancels {
+		service.endPreflight()
+	}
+	for _, cancel := range cancels {
+		cancel()
+	}
 	service.mu.Lock()
-	service.sessions["cleanup-pending"] = &engineSession{}
+	for i := 0; i < DefaultMaxConcurrentTransfers; i++ {
+		service.sessions[fmt.Sprintf("cleanup-pending-%d", i)] = &engineSession{}
+	}
 	service.mu.Unlock()
 	if _, _, err := service.beginPreflight(); !errors.Is(err, ErrBusy) {
-		t.Fatalf("preparation admitted during cleanup: %v", err)
+		t.Fatalf("preparation admitted while capacity is held by cleanup: %v", err)
 	}
 	service.mu.Lock()
-	delete(service.sessions, "cleanup-pending")
+	for i := 0; i < DefaultMaxConcurrentTransfers; i++ {
+		delete(service.sessions, fmt.Sprintf("cleanup-pending-%d", i))
+	}
 	service.mu.Unlock()
 	_, nextCancel, err := service.beginPreflight()
 	if err != nil {
-		t.Fatal("preflight remained busy after release", err)
+		t.Fatalf("preflight remained busy after release: %v", err)
 	}
 	nextCancel()
 	service.endPreflight()
 }
 
-func TestDetachedDestinationProbeIsBounded(t *testing.T) {
+func TestConcurrentDestinationProbesAreBounded(t *testing.T) {
 	service, _ := pinnedEngineServiceFixture(t, time.Second)
 	unblock := make(chan struct{})
-	done, err := service.startDestinationProbe("fixture", func(string) error {
-		<-unblock
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+	dones := make([]<-chan error, 0, DefaultMaxConcurrentTransfers)
+	for i := 0; i < DefaultMaxConcurrentTransfers; i++ {
+		done, err := service.startDestinationProbe(fmt.Sprintf("fixture-%d", i), func(string) error { <-unblock; return nil })
+		if err != nil {
+			t.Fatalf("probe %d rejected: %v", i, err)
+		}
+		dones = append(dones, done)
 	}
-	if _, err := service.startDestinationProbe("other", func(string) error { return nil }); !errors.Is(err, ErrBusy) {
-		close(unblock)
-		t.Fatalf("second probe admitted: %v", err)
+	if _, err := service.startDestinationProbe("over-limit", func(string) error { return nil }); !errors.Is(err, ErrBusy) {
+		t.Fatalf("probe limit not enforced: %v", err)
 	}
 	close(unblock)
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
+	for _, done := range dones {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("probe did not finish")
 		}
-	case <-time.After(time.Second):
-		t.Fatal("probe did not finish")
 	}
 	next, err := service.startDestinationProbe("fixture", func(string) error { return nil })
 	if err != nil {
@@ -811,5 +858,38 @@ func TestDetachedDestinationProbeIsBounded(t *testing.T) {
 	service.Shutdown()
 	if _, err := service.startDestinationProbe("fixture", func(string) error { return nil }); !errors.Is(err, ErrWorkerUnavailable) {
 		t.Fatalf("probe admitted after shutdown: %v", err)
+	}
+}
+
+func TestReleasedConcurrentTransfersRetainIndependentProgress(t *testing.T) {
+	service := &engineService{
+		coordinator: NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit),
+		sessions:    make(map[string]*engineSession),
+	}
+	first, err := service.coordinator.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := service.coordinator.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, snapshot := range []SessionSnapshot{first, second} {
+		id := snapshot.TransferID
+		total := int64(100 * (index + 1))
+		service.sessions[id] = &engineSession{id: id, bytesTransferred: total / 2, bytesTotal: total}
+		for _, state := range []State{WaitingForPeer, Transferring, Finalizing, Completed} {
+			if _, ok := service.coordinator.Advance(id, state); !ok {
+				t.Fatalf("transition %s rejected", state)
+			}
+		}
+		service.releaseSession(id)
+	}
+	for index, snapshot := range []SessionSnapshot{first, second} {
+		update, ok := service.GetTransferUpdate(snapshot.TransferID)
+		want := strconv.Itoa(100 * (index + 1))
+		if !ok || update.State != Completed || update.BytesTotal != want || update.BytesTransferred != want {
+			t.Fatalf("session %d lost progress: %+v (%t)", index, update, ok)
+		}
 	}
 }

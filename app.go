@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"croccoc/backend/discovery"
 	"croccoc/backend/transfer"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -12,6 +13,10 @@ import (
 // App translates Wails binding calls into application-service calls.
 type App struct {
 	transfers      transfer.Service
+	updates        updateState
+	notifications  notificationState
+	relayEnvLocked bool
+	discovery      discovery.Service
 	mu             sync.RWMutex
 	ctx            context.Context
 	lastTransferID string
@@ -26,7 +31,42 @@ func (a *App) GetCrocInfo() transfer.CrocInfo {
 	return a.transfers.GetCrocInfo()
 }
 
+// ListResumeSessions exposes only redacted summaries. Connection codes,
+// relay credentials and local filesystem paths remain in the native store.
+func (a *App) ListResumeSessions() ([]transfer.ResumeSessionSummary, error) {
+	return transfer.ListResumeSessions()
+}
+
+// ResumeTransfer restores a protected send or receive session after explicit
+// user action. The native engine revalidates all source, peer and stage state.
+func (a *App) ResumeTransfer(transferID string) (string, error) {
+	a.updates.mu.Lock()
+	defer a.updates.mu.Unlock()
+	if a.updates.closed || a.updates.applying {
+		return "", transfer.ErrBusy
+	}
+	controller, ok := a.transfers.(interface {
+		ResumeTransfer(string) (string, error)
+	})
+	if !ok {
+		return "", transfer.ErrNotIntegrated
+	}
+	id, err := controller.ResumeTransfer(transferID)
+	if err == nil && id != "" {
+		a.setLastTransferID(id)
+	}
+	return id, err
+}
+
 func (a *App) StartSend(paths []string) (string, error) {
+	a.updates.mu.Lock()
+	defer a.updates.mu.Unlock()
+	if a.updates.closed || a.updates.applying {
+		return "", transfer.ErrBusy
+	}
+	if a.updates.cancel != nil {
+		a.updates.cancel()
+	}
 	id, err := a.transfers.StartSend(paths)
 	if err == nil && id != "" {
 		a.setLastTransferID(id)
@@ -35,6 +75,14 @@ func (a *App) StartSend(paths []string) (string, error) {
 }
 
 func (a *App) StartReceive(code, outputDir string) (string, error) {
+	a.updates.mu.Lock()
+	defer a.updates.mu.Unlock()
+	if a.updates.closed || a.updates.applying {
+		return "", transfer.ErrBusy
+	}
+	if a.updates.cancel != nil {
+		a.updates.cancel()
+	}
 	id, err := a.transfers.StartReceive(code, outputDir)
 	if err == nil && id != "" {
 		a.setLastTransferID(id)
@@ -52,6 +100,17 @@ func (a *App) DecideReceive(transferID, offerID string, accept bool) (bool, erro
 		return false, transfer.ErrNotIntegrated
 	}
 	return controller.DecideReceive(transferID, offerID, accept)
+}
+
+// DecideReceiveSelected is separate from legacy accept-all consent.
+func (a *App) DecideReceiveSelected(transferID, offerID string, paths []string) (bool, error) {
+	controller, ok := a.transfers.(interface {
+		DecideReceiveSelected(string, string, []string) (bool, error)
+	})
+	if !ok {
+		return false, transfer.ErrNotIntegrated
+	}
+	return controller.DecideReceiveSelected(transferID, offerID, paths)
 }
 
 func (a *App) GetTransferSnapshot(transferID string) *transfer.Update {
@@ -79,6 +138,41 @@ func (a *App) CopySendCode(transferID string) error {
 		return transfer.ErrCopyUnsafe
 	}
 	return transfer.CopySecretToProtectedClipboard(code)
+}
+
+// ShareSendCode copies a formatted active code using the protected clipboard.
+// Only fixed destinations are opened; the code never enters a URL or command line.
+func (a *App) ShareSendCode(transferID, channel string) error {
+	var destination string
+	switch channel {
+	case "email":
+		destination = "mailto:"
+	case "zalo":
+		destination = "https://chat.zalo.me/"
+	case "messenger":
+		destination = "https://www.messenger.com/"
+	default:
+		return transfer.ErrInvalidInput
+	}
+	a.mu.RLock()
+	ctx := a.ctx
+	a.mu.RUnlock()
+	if ctx == nil {
+		return transfer.ErrNotIntegrated
+	}
+	controller, ok := a.transfers.(transfer.EngineController)
+	if !ok {
+		return transfer.ErrNotIntegrated
+	}
+	code, found := controller.GetSendCode(transferID)
+	if !found || code == "" {
+		return transfer.ErrCopyUnsafe
+	}
+	if err := transfer.CopySecretToProtectedClipboard("Mã CrocCoc của tôi đây nhé: " + code); err != nil {
+		return err
+	}
+	wailsruntime.BrowserOpenURL(ctx, destination)
+	return nil
 }
 
 // SelectPaths returns absolute paths from native OS dialogs. Browser File objects
@@ -148,19 +242,32 @@ func (a *App) getLastTransferID() string {
 // beforeClose prompts for confirmation when a session is actively transferring
 // or finalizing payload data. Returning true prevents window closure.
 func (a *App) beforeClose(ctx context.Context) bool {
-	// Native service reads the coordinator's current admission directly.
-	// A delayed terminal event from an older receive must not hide a new
-	// transferring/finalizing session when the user closes the window.
-	var state transfer.State
+	// Inspect every live session; one completed transfer must not hide another
+	// session which is still transferring or finalizing.
+	var snapshots []transfer.SessionSnapshot
 	if active, ok := a.transfers.(interface {
+		ActiveTransferSnapshots() []transfer.SessionSnapshot
+	}); ok {
+		snapshots = active.ActiveTransferSnapshots()
+	} else if active, ok := a.transfers.(interface {
 		ActiveTransferSnapshot() (transfer.SessionSnapshot, bool)
 	}); ok {
 		if snapshot, found := active.ActiveTransferSnapshot(); found {
-			state = snapshot.State
+			snapshots = []transfer.SessionSnapshot{snapshot}
 		}
 	} else if lastID := a.getLastTransferID(); lastID != "" {
 		if snap := a.GetTransferSnapshot(lastID); snap != nil {
-			state = snap.State
+			snapshots = []transfer.SessionSnapshot{{TransferID: lastID, State: snap.State}}
+		}
+	}
+	var state transfer.State
+	for _, snapshot := range snapshots {
+		if snapshot.State == transfer.Finalizing {
+			state = transfer.Finalizing
+			break
+		}
+		if snapshot.State == transfer.Transferring {
+			state = transfer.Transferring
 		}
 	}
 	if (state == transfer.Transferring || state == transfer.Finalizing) &&
@@ -210,6 +317,9 @@ func (a *App) confirmActiveClose(ctx context.Context, state transfer.State) bool
 }
 
 func (a *App) shutdown() {
+	a.closeNotifications()
+	a.closeUpdates()
+	a.discovery.Disable()
 	if controller, ok := a.transfers.(transfer.EngineController); ok {
 		controller.Shutdown()
 	}
@@ -223,4 +333,17 @@ func (a *App) emitTransferUpdate(update transfer.Update) {
 		return
 	}
 	wailsruntime.EventsEmit(ctx, transfer.UpdateEvent, update)
+	a.notifications.send(update)
+}
+
+// InspectDroppedPaths only produces a preview; StartSend still enforces all
+// source leases, reparse-point checks and manifest limits.
+func (a *App) InspectDroppedPaths(paths []string) ([]transfer.DropSource, error) {
+	a.updates.mu.Lock()
+	busy := a.updates.closed || a.updates.applying
+	a.updates.mu.Unlock()
+	if busy {
+		return nil, transfer.ErrBusy
+	}
+	return transfer.InspectDroppedSources(paths)
 }

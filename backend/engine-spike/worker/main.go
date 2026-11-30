@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,11 +22,12 @@ import (
 
 	"croccoc/backend/transfer"
 	"github.com/schollz/croc/v11/src/croc"
+	"github.com/schollz/croc/v11/src/models"
 	crocLog "github.com/schollz/croc/v11/src/logger"
 )
 
 const (
-	wireVersion  = 2
+	wireVersion  = 3
 	requestLimit = 8192
 )
 
@@ -33,6 +35,7 @@ type startRequest struct {
 	Version         int      `json:"version"`
 	Mode            string   `json:"mode,omitempty"`
 	Code            string   `json:"code"`
+	ResumeRoom      string   `json:"resumeRoom,omitempty"`
 	RelayAddress    string   `json:"relayAddress"`
 	RelayPassword   string   `json:"relayPassword"`
 	ManifestDigest  string   `json:"manifestDigest,omitempty"`
@@ -47,6 +50,10 @@ type manifestResult struct {
 	Entries       []transfer.ManifestEntry `json:"entries,omitempty"`
 	ProgressBytes int64                    `json:"progressBytes,omitempty"`
 	Selective     bool                     `json:"selective,omitempty"`
+	ResumeRoom    string                   `json:"resumeRoom,omitempty"`
+	PeerHint      string                   `json:"peerHint,omitempty"`
+	Path          string                   `json:"path,omitempty"`
+	BlockIndex    int                      `json:"blockIndex,omitempty"`
 }
 
 type controlEncoder struct {
@@ -100,6 +107,7 @@ func readRequest(r *bufio.Reader) (startRequest, error) {
 	}
 	if request.Version != wireVersion ||
 		request.Code == "" || len(request.Code) > 128 || strings.ContainsAny(request.Code, "\r\n\x00") ||
+		(request.ResumeRoom != "" && !validReconnectRoom(request.ResumeRoom)) ||
 		!transfer.ValidRelayPassword(request.RelayPassword) ||
 		!transfer.ValidRelayEndpoint(request.RelayAddress) ||
 		(request.Mode != "" && request.Mode != "send") ||
@@ -110,9 +118,31 @@ func readRequest(r *bufio.Reader) (startRequest, error) {
 	return request, nil
 }
 
+func validReconnectRoom(room string) bool {
+	if len(room) != 64 || strings.ToLower(room) != room {
+		return false
+	}
+	decoded, err := hex.DecodeString(room)
+	return err == nil && len(decoded) == 32
+}
+
+type resumeMetadata struct {
+	ReconnectRoom string
+	PeerHint      string
+}
+
+func makeResumeMetadata(room, machineID string) (resumeMetadata, error) {
+	if !validReconnectRoom(room) || machineID == "" || len(machineID) > 512 ||
+		strings.ContainsAny(machineID, "\r\n\x00") {
+		return resumeMetadata{}, transfer.ErrResumeCheckpoint
+	}
+	digest := sha256.Sum256([]byte(machineID))
+	return resumeMetadata{ReconnectRoom: room, PeerHint: hex.EncodeToString(digest[:])}, nil
+}
+
 // captureManifest lets the host review the authenticated manifest before Croc
 // requests payload. Approved requests continue into Croc's normal receive path.
-func captureManifest(ctx context.Context, request startRequest, stream *controlEncoder, consume func(context.Context, []transfer.ManifestEntry) ([]transfer.ManifestEntry, error)) error {
+func captureManifest(ctx context.Context, request startRequest, stream *controlEncoder, consume func(context.Context, []transfer.ManifestEntry, resumeMetadata) ([]transfer.ManifestEntry, error)) error {
 	client, err := croc.NewCtx(ctx, croc.Options{
 		SharedSecret:     request.Code,
 		RelayAddress:     request.RelayAddress,
@@ -127,6 +157,11 @@ func captureManifest(ctx context.Context, request startRequest, stream *controlE
 	})
 	if err != nil {
 		return err
+	}
+	if request.ResumeRoom != "" {
+		if err := client.SetReconnectRoom(request.ResumeRoom); err != nil {
+			return transfer.ErrResumeCheckpoint
+		}
 	}
 	client.SetProgressHandler(func(delta int64) {
 		if delta > 0 {
@@ -144,7 +179,14 @@ func captureManifest(ctx context.Context, request startRequest, stream *controlE
 		if err != nil {
 			return err
 		}
-		selected, err := consume(ctx, manifest)
+		metadata, metadataErr := makeResumeMetadata(info.NextReconnectRoom, info.MachineID)
+		if metadataErr != nil {
+			if request.ResumeRoom != "" {
+				return transfer.ErrResumeCheckpoint
+			}
+			metadata = resumeMetadata{}
+		}
+		selected, err := consume(ctx, manifest, metadata)
 		if err != nil {
 			return err
 		}
@@ -168,6 +210,12 @@ func captureManifest(ctx context.Context, request startRequest, stream *controlE
 			})
 		}
 		if request.ContinuePayload {
+			chunkSize := int64(models.TCP_BUFFER_SIZE / 2)
+			if chunkSize <= 0 || transfer.ResumeBlockSize%chunkSize != 0 {
+				return transfer.ErrResumeCheckpoint
+			}
+			tracker := newResumeBlockTracker(chunkSize, stream)
+			client.SetReceiveChunkHandler(tracker.handle)
 			return croc.ErrManifestContinue
 		}
 		return nil
@@ -178,6 +226,95 @@ func captureManifest(ctx context.Context, request startRequest, stream *controlE
 		err = client.ReceiveManifest(manifestConsumer)
 	}
 	return err
+}
+
+type resumeBlockProgress struct {
+	seen     []bool
+	received int
+}
+
+type resumeBlockTracker struct {
+	mu        sync.Mutex
+	chunkSize int64
+	stream    *controlEncoder
+	blocks    map[string]map[int]*resumeBlockProgress
+}
+
+func newResumeBlockTracker(chunkSize int64, stream *controlEncoder) *resumeBlockTracker {
+	return &resumeBlockTracker{
+		chunkSize: chunkSize, stream: stream,
+		blocks: make(map[string]map[int]*resumeBlockProgress),
+	}
+}
+
+// handle emits a checkpoint event only after every Croc chunk in a 1 MiB
+// block has been written and the receive file has been synced to disk.
+func (t *resumeBlockTracker) handle(file croc.FileInfo, offset int64, size int, source *os.File) error {
+	if t == nil || source == nil || t.stream == nil || t.chunkSize <= 0 ||
+		file.Size <= 0 || !file.Mode.IsRegular() || file.Symlink != "" || file.TempFile {
+		return nil
+	}
+	if offset < 0 || size <= 0 || offset >= file.Size || int64(size) > file.Size-offset ||
+		offset%t.chunkSize != 0 {
+		return transfer.ErrWorkerProtocol
+	}
+	expectedChunkSize := min(t.chunkSize, file.Size-offset)
+	if int64(size) != expectedChunkSize {
+		return transfer.ErrWorkerProtocol
+	}
+	relative := path.Join(strings.ReplaceAll(file.FolderRemote, `\`, "/"), file.Name)
+	if relative == "." || relative == "" {
+		return transfer.ErrWorkerProtocol
+	}
+	blockIndex := int(offset / transfer.ResumeBlockSize)
+	blockStart := int64(blockIndex) * transfer.ResumeBlockSize
+	blockLength := min(transfer.ResumeBlockSize, file.Size-blockStart)
+	expectedChunks := int((blockLength + t.chunkSize - 1) / t.chunkSize)
+	chunkIndex := int((offset - blockStart) / t.chunkSize)
+	if expectedChunks <= 0 || chunkIndex < 0 || chunkIndex >= expectedChunks {
+		return transfer.ErrWorkerProtocol
+	}
+
+	t.mu.Lock()
+	fileBlocks := t.blocks[relative]
+	if fileBlocks == nil {
+		fileBlocks = make(map[int]*resumeBlockProgress)
+		t.blocks[relative] = fileBlocks
+	}
+	progress := fileBlocks[blockIndex]
+	if progress == nil {
+		progress = &resumeBlockProgress{seen: make([]bool, expectedChunks)}
+		fileBlocks[blockIndex] = progress
+	}
+	if len(progress.seen) != expectedChunks {
+		t.mu.Unlock()
+		return transfer.ErrWorkerProtocol
+	}
+	if !progress.seen[chunkIndex] {
+		progress.seen[chunkIndex] = true
+		progress.received++
+	}
+	complete := progress.received == expectedChunks
+	if complete {
+		delete(fileBlocks, blockIndex)
+		if len(fileBlocks) == 0 {
+			delete(t.blocks, relative)
+		}
+	}
+	t.mu.Unlock()
+	if !complete {
+		return nil
+	}
+	if err := source.Sync(); err != nil {
+		return err
+	}
+	if err := t.stream.Encode(manifestResult{
+		Version: wireVersion, Status: "resume_block",
+		Path: relative, BlockIndex: blockIndex,
+	}); err != nil {
+		return errControlWrite
+	}
+	return nil
 }
 
 func projectReceiveMetadata(info croc.SenderInfo) ([]transfer.ManifestEntry, error) {
@@ -232,6 +369,20 @@ func runSend(ctx context.Context, request startRequest, stream *controlEncoder) 
 	if err != nil {
 		return err
 	}
+	if request.ResumeRoom != "" {
+		if err := client.SetReconnectRoom(request.ResumeRoom); err != nil {
+			return transfer.ErrResumeCheckpoint
+		}
+	}
+	client.SetResumeHandler(func(room, machineID string) {
+		metadata, metadataErr := makeResumeMetadata(room, machineID)
+		if metadataErr == nil {
+			_ = stream.Encode(manifestResult{
+				Version: wireVersion, Status: "resume",
+				ResumeRoom: metadata.ReconnectRoom, PeerHint: metadata.PeerHint,
+			})
+		}
+	})
 	client.SetProgressHandler(func(delta int64) {
 		if delta > 0 {
 			_ = stream.Encode(manifestResult{Version: wireVersion, Status: "progress", ProgressBytes: delta})
@@ -325,7 +476,7 @@ func waitDecisionRequest(ctx context.Context, in *bufio.Reader, offerID string) 
 	}
 }
 
-func awaitOfferDecision(ctx context.Context, in *bufio.Reader, entries []transfer.ManifestEntry, continuePayload bool, stream *controlEncoder) ([]transfer.ManifestEntry, error) {
+func awaitOfferDecision(ctx context.Context, in *bufio.Reader, entries []transfer.ManifestEntry, continuePayload bool, stream *controlEncoder, metadata resumeMetadata) ([]transfer.ManifestEntry, error) {
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return nil, err
@@ -336,7 +487,11 @@ func awaitOfferDecision(ctx context.Context, in *bufio.Reader, entries []transfe
 	if decisionCtx.Err() != nil {
 		return nil, decisionCtx.Err()
 	}
-	if err := stream.Encode(manifestResult{Version: wireVersion, Status: "awaiting_decision", OfferID: offerID, Entries: entries, Selective: continuePayload}); err != nil {
+	if err := stream.Encode(manifestResult{
+		Version: wireVersion, Status: "awaiting_decision", OfferID: offerID,
+		Entries: entries, Selective: continuePayload,
+		ResumeRoom: metadata.ReconnectRoom, PeerHint: metadata.PeerHint,
+	}); err != nil {
 		return nil, errControlWrite
 	}
 	decision, err := waitDecisionRequest(decisionCtx, in, offerID)
@@ -385,8 +540,8 @@ func run(ctx context.Context, in io.Reader, out io.Writer) int {
 		if request.Mode == "send" {
 			err = runSend(ctx, request, writer)
 		} else {
-			err = captureManifest(ctx, request, writer, func(ctx context.Context, entries []transfer.ManifestEntry) ([]transfer.ManifestEntry, error) {
-				return awaitOfferDecision(ctx, reader, entries, request.ContinuePayload, writer)
+			err = captureManifest(ctx, request, writer, func(ctx context.Context, entries []transfer.ManifestEntry, metadata resumeMetadata) ([]transfer.ManifestEntry, error) {
+				return awaitOfferDecision(ctx, reader, entries, request.ContinuePayload, writer, metadata)
 			})
 		}
 		switch {

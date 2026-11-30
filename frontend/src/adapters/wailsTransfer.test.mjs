@@ -81,6 +81,36 @@ test('desktop adapter delegates CopySendCode and GetTransferSnapshot', async () 
   assert.equal(await client.getTransferSnapshot('missing'), null)
 })
 
+test('share delegates only the active transfer ID and selected channel', async () => {
+  const calls = []
+  const client = getDesktopClient({
+    go: { main: { App: { ShareSendCode: async (...args) => { calls.push(args) } } } },
+    runtime: { EventsOn: () => () => {} },
+  })
+  for (const channel of ['email', 'zalo', 'messenger']) await client.shareSendCode('send-1', channel)
+  assert.deepEqual(calls, [['send-1', 'email'], ['send-1', 'zalo'], ['send-1', 'messenger']])
+  const missing = getDesktopClient({go: { main: { App: {} } }, runtime: { EventsOn: () => () => {} }})
+  await assert.rejects(() => missing.shareSendCode('send-1', 'email'), /ShareSendCode/)
+})
+
+test('selective receive delegates exact paths and never falls back to accept-all', async () => {
+  const calls = []
+  const client = getDesktopClient({
+    go: { main: { App: {
+      DecideReceiveSelected: async (...args) => { calls.push(args); return true },
+      DecideReceive: async () => { throw new Error('unexpected accept-all') },
+    } } },
+    runtime: { EventsOn: () => () => {} },
+  })
+  assert.equal(await client.decideReceiveSelected('recv-1', 'offer-1', ['docs/a.txt', 'empty']), true)
+  assert.deepEqual(calls, [['recv-1', 'offer-1', ['docs/a.txt', 'empty']]])
+  const oldClient = getDesktopClient({
+    go: { main: { App: { DecideReceive: async () => true } } },
+    runtime: { EventsOn: () => () => {} },
+  })
+  assert.equal(oldClient.decideReceiveSelected, undefined)
+})
+
 test('desktop adapter fails loudly when required Wails bindings are missing', async () => {
   const host = {
     go: { main: { App: {
@@ -138,4 +168,44 @@ test('development permits explicit desktop mock and browser preview, not partial
   assert.equal(resolveRuntimeMode(false, true, true, true), 'unavailable')
   assert.equal(resolveRuntimeMode(true, true, true, false), 'desktop')
   assert.equal(resolveRuntimeMode(true, true, true, true), 'mock')
+})
+
+test('native file drop uses actual paths, ignores invalid and late events, and unsubscribes', async () => {
+  let drop, off = 0, dropTarget
+  const paths = ['C:\\data\\file.txt', 'C:\\data\\folder']
+  const client = getDesktopClient({
+    go: { main: { App: { InspectDroppedPaths: async (p) => p.map(path => ({ path })) } } },
+    runtime: {
+      EventsOn: () => () => {},
+      OnFileDrop: (fn, target) => { drop = fn; dropTarget = target },
+      OnFileDropOff: () => { off++ },
+    },
+  })
+  const received = []
+  const unsubscribe = client.subscribeFileDrop(p => received.push(p))
+  assert.equal(dropTarget, true)
+  drop(10, 20, paths)
+  drop(10, 20, [false])
+  drop(10, 20, [])
+  unsubscribe()
+  drop(10, 20, paths)
+  assert.deepEqual(received, [paths])
+  assert.equal(off, 1)
+  assert.deepEqual(await client.inspectDroppedPaths(paths), paths.map(path => ({ path })))
+})
+
+test('relay settings expose only public config and pass an explicit save', async () => {
+  const calls = []
+  const client = getDesktopClient({
+    go: { main: { App: {
+      GetRelaySettings: async () => ({mode:'private',address:'relay.local:9009',locked:false,password:'must-not-return'}),
+      SetRelaySettings: async (...args) => {calls.push(args)},
+      SetNotificationsEnabled: async enabled => {calls.push(enabled);return true},
+    } } },
+    runtime: { EventsOn: () => () => {} },
+  })
+  assert.deepEqual(await client.getRelaySettings(), {mode:'private',address:'relay.local:9009',locked:false})
+  await client.setRelaySettings('private','relay.local:9009','test-only')
+  assert.equal(await client.setNotificationsEnabled(false),true)
+  assert.deepEqual(calls,[['private','relay.local:9009','test-only'],false])
 })

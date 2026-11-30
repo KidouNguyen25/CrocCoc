@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,7 +39,7 @@ type ResumeSessionSummary struct {
 	Role       string
 	ExpiresAt  time.Time
 	FileCount  int
-	TotalBytes int64
+	TotalBytes string
 }
 
 func validateResumeSessionData(checkpoint ResumeCheckpoint, data ResumeSessionData, now time.Time) error {
@@ -50,7 +51,9 @@ func validateResumeSessionData(checkpoint ResumeCheckpoint, data ResumeSessionDa
 		len(data.RelayAddress) > maxResumeRelayFieldBytes ||
 		len(data.RelayPassword) > maxResumeRelayFieldBytes ||
 		strings.ContainsAny(data.RelayAddress, "\r\n\x00") ||
-		strings.ContainsAny(data.RelayPassword, "\r\n\x00") {
+		strings.ContainsAny(data.RelayPassword, "\r\n\x00") ||
+		!ValidRelayEndpoint(data.RelayAddress) ||
+		!ValidRelayPassword(data.RelayPassword) {
 		return ErrResumeCheckpoint
 	}
 	if _, err := ValidateManifest(data.Manifest); err != nil {
@@ -89,12 +92,14 @@ func resumeSessionSummary(checkpoint ResumeCheckpoint, role string, manifest []M
 		Role:       role,
 		ExpiresAt:  checkpoint.ExpiresAt,
 	}
+	var totalBytes int64
 	for _, entry := range manifest {
 		if entry.Directory {
 			continue
 		}
 		summary.FileCount++
-		summary.TotalBytes += entry.SizeBytes
+		totalBytes += entry.SizeBytes
 	}
+	summary.TotalBytes = strconv.FormatInt(totalBytes, 10)
 	return summary
 }

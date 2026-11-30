@@ -1,6 +1,6 @@
 import { describeTransferError } from '../utils/transferErrors.ts'
 import { useEffect, useState, useRef } from 'react'
-import type { TransferUpdate } from '../transfer.ts'
+import type { DroppedSource, ShareChannel, TransferUpdate } from '../transfer.ts'
 import { isRunning } from '../transfer.ts'
 import { formatBytes } from '../utils/formatters.ts'
 import { FileList } from './FileList.tsx'
@@ -35,8 +35,11 @@ interface SendPanelProps {
   busy: boolean
   isMock: boolean
   onStartSend: (paths: string[]) => Promise<void>
+  subscribeFileDrop?: (handler: (paths: string[]) => void) => () => void
+  inspectDroppedPaths?: (paths: string[]) => Promise<DroppedSource[]>
   onSelectPaths?: (kind: 'sendFiles' | 'sendDirectory') => Promise<string[]>
   onCopySendCode?: () => Promise<void>
+  onShareSendCode?: (channel: ShareChannel) => Promise<void>
   onCancel: () => void
   onReset: () => void
 }
@@ -49,11 +52,16 @@ export function SendPanel({
   isMock,
   onStartSend,
   onSelectPaths,
+  subscribeFileDrop,
+  inspectDroppedPaths,
   onCopySendCode,
+  onShareSendCode,
   onCancel,
   onReset,
 }: SendPanelProps) {
   const [items, setItems] = useState<SelectedFileItem[]>([])
+  const currentItems = useRef(items)
+  currentItems.current = items
   const [isDragOver, setIsDragOver] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [copyStatus, setCopyStatus] = useState('')
@@ -81,6 +89,29 @@ export function SendPanel({
     )
     setItems((prev) => appendDistinctRoots(prev, incoming))
   }
+
+  // Native OS paths, never browser File.path. Ignore late previews after
+  // switching mode, hiding the send panel, or starting a transfer.
+  useEffect(() => {
+    if (hidden || busy || !subscribeFileDrop || !inspectDroppedPaths) return
+    let active = true
+    let inspecting = false
+    const unsubscribe = subscribeFileDrop(paths => {
+      if (!active || inspecting) return
+      inspecting = true
+      void inspectDroppedPaths(paths).then(sources => {
+        if (!active) return
+        const incoming = sources.map(source => ({ ...source, id: source.path }))
+        const preview = appendDistinctRoots(currentItems.current, incoming)
+        const duplicate = sources.length < paths.length || preview.length < currentItems.current.length + incoming.length
+        setItems(prev => appendDistinctRoots(prev, incoming))
+        setErrorMsg(duplicate ? 'Đã bỏ qua mục trùng đường dẫn hoặc tên gốc.' : '')
+      }).catch(err => {
+        if (active) setErrorMsg(describeTransferError(err, 'Không thể đọc nguồn kéo thả.'))
+      }).finally(() => { inspecting = false })
+    })
+    return () => { active = false; unsubscribe() }
+  }, [hidden, busy, subscribeFileDrop, inspectDroppedPaths])
 
   const handleFilesAdded = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return
@@ -155,7 +186,7 @@ export function SendPanel({
     setIsDragOver(false)
     if (busy) return
     if (onSelectPaths) {
-      setErrorMsg('Hãy dùng nút Chọn tệp/Chọn thư mục để lấy đường dẫn thật từ Windows.')
+      if (!subscribeFileDrop || !inspectDroppedPaths) setErrorMsg('Hãy dùng nút Chọn tệp/Chọn thư mục để lấy đường dẫn thật từ Windows.')
       return
     }
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -204,6 +235,20 @@ export function SendPanel({
     }
   }
 
+  const [sharing, setSharing] = useState(false)
+  const handleShare = async (channel: ShareChannel) => {
+    if (!activeCode || !onShareSendCode || state !== 'WAITING_FOR_PEER' || sharing) return
+    setSharing(true)
+    try {
+      await onShareSendCode(channel)
+      setCopyStatus('Đã sao chép lời nhắn an toàn. Chọn người nhận và dán (Ctrl+V) để gửi.')
+    } catch {
+      setCopyStatus('Không thể chia sẻ mã an toàn. Vui lòng thử lại.')
+    } finally {
+      setSharing(false)
+    }
+  }
+
   const handleResetAll = () => {
     onReset()
     setItems([])
@@ -214,7 +259,7 @@ export function SendPanel({
   const totalSize = items.reduce((sum, item) => sum + (item.size ?? 0), 0)
   const selectionSummary = items.length === 0
     ? 'Chưa chọn tệp'
-    : `${items.length} tệp / ${formatBytes(totalSize)}`
+    : `${items.length} mục${items.every(item => item.size !== undefined) ? ' / ' + formatBytes(totalSize) : ''}`
 
   let sendStateText = 'Chưa tạo'
   if (hasCode) sendStateText = 'Sẵn sàng'
@@ -258,7 +303,7 @@ export function SendPanel({
 
       <div className="send-grid">
         {/* Left: Queue Panel */}
-        <section className="panel queue" aria-labelledby="files-title" data-over={isDragOver ? '' : undefined}>
+        <section className={'panel queue' + (!busy && !hidden && subscribeFileDrop && inspectDroppedPaths ? ' native-drop-target' : '')} aria-labelledby="files-title" data-over={isDragOver ? '' : undefined}>
           <div className="panel-head">
             <h2 id="files-title">Tệp gửi</h2>
             {isMock && (
@@ -292,7 +337,7 @@ export function SendPanel({
                 </svg>
               </div>
               <p>
-                <strong>Kéo và thả tệp vào đây</strong>
+                <strong>{onSelectPaths && !subscribeFileDrop ? 'Chọn tệp hoặc thư mục' : 'Kéo và thả tệp hoặc thư mục vào đây'}</strong>
               </p>
               <div className="drop-actions">
                 <button
@@ -357,25 +402,19 @@ export function SendPanel({
             <span id="selection" role="status">
               {selectionSummary}
             </span>
-            {!activeRunning ? (
-              <button
-                type="button"
-                className="button primary"
-                id="start"
-                ref={startButtonRef}
-                disabled={items.length === 0 || busy}
-                onClick={() => void handleStart()}
-              >
-                {isMock ? 'Tạo mã mẫu' : 'Tạo mã'}
-                <svg className="icon" aria-hidden="true">
-                  <use href="#i-arrow" />
-                </svg>
-              </button>
-            ) : (
-              <button type="button" className="button danger" onClick={onCancel} disabled={state === 'FINALIZING' || state === 'CANCELLING'}>
-                Hủy phiên
-              </button>
-            )}
+            <button
+              type="button"
+              className="button primary"
+              id="start"
+              ref={startButtonRef}
+              disabled={items.length === 0 || busy}
+              onClick={() => void handleStart()}
+            >
+              {activeRunning ? 'Tạo phiên gửi khác' : isMock ? 'Tạo mã mẫu' : 'Tạo mã'}
+              <svg className="icon" aria-hidden="true">
+                <use href="#i-arrow" />
+              </svg>
+            </button>
           </div>
         </section>
 
@@ -431,6 +470,14 @@ export function SendPanel({
           <p className="panel-note" id="copy-status" role="status">
             {noteText}
           </p>
+
+          {onShareSendCode && state === 'WAITING_FOR_PEER' && hasCode && (
+            <div className="queue-actions" role="group" aria-label="Chia sẻ mã qua">
+              <button type="button" className="button secondary" disabled={sharing} onClick={() => void handleShare('email')}>Email</button>
+              <button type="button" className="button secondary" disabled={sharing} onClick={() => void handleShare('zalo')}>Zalo</button>
+              <button type="button" className="button secondary" disabled={sharing} onClick={() => void handleShare('messenger')}>Messenger</button>
+            </div>
+          )}
 
           {/* Transfer status and metrics during active/finished transfer */}
           {state !== 'IDLE' && (

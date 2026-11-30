@@ -68,12 +68,12 @@ func TestDecisionFramesFailClosed(t *testing.T) {
 		name, frame string
 		want        error
 	}{
-		{"accept", `{"version":2,"offerID":"fixture","accept":true}` + "\n", nil},
-		{"reject", `{"version":2,"offerID":"fixture","accept":false}` + "\n", errOfferRejected},
-		{"missing decision", `{"version":2,"offerID":"fixture"}` + "\n", errInvalidDecision},
-		{"null decision", `{"version":2,"offerID":"fixture","accept":null}` + "\n", errInvalidDecision},
-		{"unknown property", `{"version":2,"offerID":"fixture","accept":true,"path":"other"}` + "\n", errInvalidDecision},
-		{"stale offer", `{"version":2,"offerID":"other","accept":true}` + "\n", errInvalidDecision},
+		{"accept", `{"version":3,"offerID":"fixture","accept":true}` + "\n", nil},
+		{"reject", `{"version":3,"offerID":"fixture","accept":false}` + "\n", errOfferRejected},
+		{"missing decision", `{"version":3,"offerID":"fixture"}` + "\n", errInvalidDecision},
+		{"null decision", `{"version":3,"offerID":"fixture","accept":null}` + "\n", errInvalidDecision},
+		{"unknown property", `{"version":3,"offerID":"fixture","accept":true,"path":"other"}` + "\n", errInvalidDecision},
+		{"stale offer", `{"version":3,"offerID":"other","accept":true}` + "\n", errInvalidDecision},
 		{"old version", `{"version":1,"offerID":"fixture","accept":true}` + "\n", errInvalidDecision},
 		{"oversized", strings.Repeat(" ", requestLimit) + "\n", errInvalidDecision},
 		{"closed stdin", "", errInvalidDecision},
@@ -311,6 +311,20 @@ func testWorkerLoopback(t *testing.T, status string, accept, wrongOffer, closePi
 				continue
 			}
 			if final.Status == "transferring" {
+				continue
+			}
+			if final.Status == "resume_block" {
+				if final.Path == "" || final.BlockIndex < 0 {
+					readError <- errors.New("worker reported an invalid resume block")
+					return
+				}
+				continue
+			}
+			if final.Status == "resume" {
+				if !validReconnectRoom(final.ResumeRoom) || final.PeerHint == "" {
+					readError <- errors.New("worker reported invalid resume metadata")
+					return
+				}
 				continue
 			}
 			pending <- final
