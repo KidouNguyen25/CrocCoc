@@ -77,7 +77,9 @@ func TestWorkerClientSendConsumesProgressFrames(t *testing.T) {
 
 func TestWorkerClientSendAcceptsShortSecretsThatMatchJSONKeys(t *testing.T) {
 	t.Setenv(testWorkerModeEnv, "success")
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	// The race-instrumented test binary starts three worker subprocesses in
+	// sequence; leave enough time for slower Windows CI runners.
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	for _, password := range []string{"2", "status", "version"} {
 		err := (&WorkerClient{path: os.Args[0], testEnv: []string{testWorkerModeEnv + "=success"}}).send(ctx, "private-code", "relay.example.test:9009", password,
