@@ -91,7 +91,9 @@ func freezeNativeManifest(entries []ManifestEntry) ([]ManifestEntry, error) {
 // and must keep this offer's destination lease open through finalization.
 // This does not itself send a decision or start the engine.
 func (p *nativeReceiveOffer) activate(ctx context.Context) (*ReceiveStage, SessionSnapshot, error) {
-	return p.activateWith(ctx, time.Now, PrepareReceiveStage)
+	return p.activateWith(ctx, time.Now, func(lease *DestinationLease, entries []ManifestEntry) (*ReceiveStage, error) {
+		return PrepareReceiveStageForTransfer(lease, entries, p.transferID)
+	})
 }
 
 func (p *nativeReceiveOffer) activateWith(ctx context.Context, now func() time.Time, prepare func(*DestinationLease, []ManifestEntry) (*ReceiveStage, error)) (*ReceiveStage, SessionSnapshot, error) {
