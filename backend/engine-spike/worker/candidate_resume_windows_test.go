@@ -49,8 +49,12 @@ func TestWorkerCandidateInterruptedResumeIPC(t *testing.T) {
 	go tcp.RunWithListener(data, password, tcp.WithCtx(ctx), tcp.WithLogLevel("error"))
 	go tcp.RunWithListener(control, password, tcp.WithCtx(ctx), tcp.WithLogLevel("error"), tcp.WithBanner(dataPort))
 
+	// Four blocks are enough to prove that one durable block survives and
+	// three missing blocks are transferred by fresh workers. Keep the fixture
+	// bounded so slow hosted Windows runners do not spend the entire test
+	// deadline moving bytes unrelated to the reconnect assertion.
 	// Random bytes ensure cleared blocks cannot accidentally match the source.
-	payload := make([]byte, 16*transfer.ResumeBlockSize)
+	payload := make([]byte, 4*transfer.ResumeBlockSize)
 	if _, err := rand.Read(payload); err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +109,7 @@ func TestWorkerCandidateInterruptedResumeIPC(t *testing.T) {
 			return received, ctx.Err()
 		}
 	}
+	firstAttemptStarted := time.Now()
 	firstErr, _ := attempt("", func(metadata transfer.ResumeMetadata) error {
 		sendMetadata = metadata
 		return nil
@@ -124,8 +129,9 @@ func TestWorkerCandidateInterruptedResumeIPC(t *testing.T) {
 		}
 		return injected
 	}, nil)
+	firstAttemptDuration := time.Since(firstAttemptStarted)
 	if !errors.Is(firstErr, injected) {
-		t.Fatalf("first attempt did not stop at the checkpoint: %v", firstErr)
+		t.Fatalf("first attempt did not stop at the checkpoint after %s: %v", firstAttemptDuration, firstErr)
 	}
 	if sendMetadata.ReconnectRoom == "" || sendMetadata.ReconnectRoom != checkpoint.ReconnectRoom ||
 		sendMetadata.PeerHint == "" {
@@ -144,27 +150,51 @@ func TestWorkerCandidateInterruptedResumeIPC(t *testing.T) {
 			verified, reconcileErr, syncErr, closeErr)
 	}
 
-	var resumedBytes int64
+	var progressBytes int64
+	var resumedBlocks = make(map[int]bool)
+	var resumeSenderSeen, resumeReceiverSeen bool
+	resumeAttemptStarted := time.Now()
 	receiveErr, sendErr := attempt(checkpoint.ReconnectRoom, func(metadata transfer.ResumeMetadata) error {
+		resumeSenderSeen = true
 		if metadata != sendMetadata {
 			return transfer.ErrResumeCheckpoint
 		}
 		return nil
 	}, func(metadata transfer.ResumeMetadata) error {
+		resumeReceiverSeen = true
 		if metadata.ReconnectRoom != checkpoint.ReconnectRoom {
 			return transfer.ErrResumeCheckpoint
 		}
 		return transfer.ValidateResumeCheckpoint(checkpoint, manifest, metadata.PeerHint, time.Now())
-	}, nil, func(delta int64) { resumedBytes += delta })
+	}, func(path string, blockIndex int) error {
+		if path != "resume.bin" || blockIndex < 1 || blockIndex >= 4 || resumedBlocks[blockIndex] {
+			return transfer.ErrResumeCheckpoint
+		}
+		resumedBlocks[blockIndex] = true
+		return nil
+	}, func(delta int64) { progressBytes += delta })
+	resumeAttemptDuration := time.Since(resumeAttemptStarted)
 	if receiveErr != nil || sendErr != nil {
-		t.Fatalf("fresh-worker resume failed: receive=%v send=%v", receiveErr, sendErr)
+		t.Fatalf("fresh-worker resume failed: receive=%v send=%v sender_authenticated=%t receiver_authenticated=%t resumed_blocks=%v progress_bytes=%d first_attempt=%s resume_attempt=%s",
+			receiveErr, sendErr, resumeSenderSeen, resumeReceiverSeen, resumedBlocks, progressBytes, firstAttemptDuration, resumeAttemptDuration)
 	}
+	if len(resumedBlocks) != 3 || resumedBlocks[0] {
+		t.Fatalf("resume retransmitted a retained block or missed a missing block: blocks=%v retained_bytes=%d",
+			resumedBlocks, verified)
+	}
+	for blockIndex := 1; blockIndex < 4; blockIndex++ {
+		if !resumedBlocks[blockIndex] {
+			t.Fatalf("resume did not restore block %d: blocks=%v", blockIndex, resumedBlocks)
+		}
+	}
+	if progressBytes != int64(len(payload)) {
+		t.Fatalf("resume progress did not account for retained plus received bytes: progress=%d total=%d",
+			progressBytes, len(payload))
+	}
+	t.Logf("fresh-worker resume passed: first_attempt=%s resume_attempt=%s retained=%d progress=%d resumed_blocks=%d",
+		firstAttemptDuration, resumeAttemptDuration, verified, progressBytes, len(resumedBlocks))
 	got, err := os.ReadFile(target)
 	if err != nil || !bytes.Equal(got, payload) {
 		t.Fatal("resumed bytes differ from source", err)
-	}
-	if resumedBytes <= 0 || resumedBytes >= int64(len(payload)) {
-		t.Fatalf("transfer restarted instead of resuming: progress=%d total=%d verified=%d",
-			resumedBytes, len(payload), verified)
 	}
 }

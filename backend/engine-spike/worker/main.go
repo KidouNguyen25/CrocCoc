@@ -22,8 +22,8 @@ import (
 
 	"croccoc/backend/transfer"
 	"github.com/schollz/croc/v11/src/croc"
-	"github.com/schollz/croc/v11/src/models"
 	crocLog "github.com/schollz/croc/v11/src/logger"
+	"github.com/schollz/croc/v11/src/models"
 )
 
 const (
@@ -140,10 +140,8 @@ func makeResumeMetadata(room, machineID string) (resumeMetadata, error) {
 	return resumeMetadata{ReconnectRoom: room, PeerHint: hex.EncodeToString(digest[:])}, nil
 }
 
-// captureManifest lets the host review the authenticated manifest before Croc
-// requests payload. Approved requests continue into Croc's normal receive path.
-func captureManifest(ctx context.Context, request startRequest, stream *controlEncoder, consume func(context.Context, []transfer.ManifestEntry, resumeMetadata) ([]transfer.ManifestEntry, error)) error {
-	client, err := croc.NewCtx(ctx, croc.Options{
+func receiverOptionsForRequest(request startRequest) croc.Options {
+	return croc.Options{
 		SharedSecret:     request.Code,
 		RelayAddress:     request.RelayAddress,
 		RelayPassword:    request.RelayPassword,
@@ -151,10 +149,20 @@ func captureManifest(ctx context.Context, request startRequest, stream *controlE
 		DisableClipboard: true,
 		NoUpdateCheck:    true,
 		NoPrompt:         true,
-		Overwrite:        false,
-		Rename:           false,
-		Curve:            "siec",
-	})
+		// A resumed receive writes only into the host-owned staging directory,
+		// which was reconciled against the durable checkpoint before this
+		// worker was started. Reuse its partial files without an interactive
+		// overwrite prompt; fresh receives remain fail-closed.
+		Overwrite: request.ResumeRoom != "",
+		Rename:    false,
+		Curve:     "siec",
+	}
+}
+
+// captureManifest lets the host review the authenticated manifest before Croc
+// requests payload. Approved requests continue into Croc's normal receive path.
+func captureManifest(ctx context.Context, request startRequest, stream *controlEncoder, consume func(context.Context, []transfer.ManifestEntry, resumeMetadata) ([]transfer.ManifestEntry, error)) error {
+	client, err := croc.NewCtx(ctx, receiverOptionsForRequest(request))
 	if err != nil {
 		return err
 	}
