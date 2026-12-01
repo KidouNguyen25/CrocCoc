@@ -1,0 +1,112 @@
+name: Windows package candidate (v0.2.1)
+
+on:
+  push:
+    branches:
+      - develop/v0.2.1
+    paths:
+      - '.github/workflows/windows-package-candidate.yml'
+      - 'backend/**'
+      - 'branding/**'
+      - 'build/**'
+      - 'docs/release-readme.txt'
+      - 'frontend/**'
+      - 'installer/**'
+      - 'scripts/**'
+      - '*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'wails.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: croccoc-windows-package-candidate
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.21.0'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install pinned build tools
+        shell: pwsh
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+          if ($LASTEXITCODE -ne 0) { throw 'Wails install failed.' }
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          if ($LASTEXITCODE -ne 0) { throw 'govulncheck install failed.' }
+          "$(go env GOPATH)\bin" >> $env:GITHUB_PATH
+
+      - name: Locate Inno Setup 6
+        id: inno
+        shell: pwsh
+        run: |
+          $compiler = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (-not $compiler) {
+            $candidate = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+            if (Test-Path -LiteralPath $candidate) { $compiler = $candidate }
+          }
+          if (-not $compiler) { throw 'Inno Setup 6 is not present on this runner; no unpinned installer will be downloaded.' }
+          "path=$compiler" >> $env:GITHUB_OUTPUT
+
+      - name: Validate release scripts
+        shell: pwsh
+        run: ./scripts/qa/check-release-scripts.ps1
+
+      - name: Build Windows x64 prerelease package
+        shell: pwsh
+        run: |
+          ./scripts/build-release.ps1 -PackageVersion 0.2.1-rc.1
+          if ($LASTEXITCODE -ne 0) { throw 'Release package build failed.' }
+          ./scripts/build-installer.ps1 -PackageVersion 0.2.1-rc.1 -IsccPath "${{ steps.inno.outputs.path }}" -DownloadWebView2Bootstrapper
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
+
+      - name: Smoke test install, installed hashes and uninstall
+        shell: pwsh
+        run: |
+          ./scripts/qa/smoke-installer.ps1 -PackageVersion 0.2.1-rc.1
+          if ($LASTEXITCODE -ne 0) { throw 'Installer smoke test failed.' }
+
+      - name: Publish candidate artifacts (not a GitHub Release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: CrocCoc-0.2.1-rc.1-Windows-x64-candidate
+          path: |
+            release/CrocCoc-0.2.1-rc.1-win64.zip
+            release/CrocCoc-0.2.1-rc.1-win64-setup.exe
+            release/download-SHA256SUMS.txt
+            release/CrocCoc-0.2.1-rc.1-win64/release-manifest.json
+            release/installer-smoke.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Record candidate scope
+        if: always()
+        shell: pwsh
+        run: |
+          @(
+            '## CrocCoc v0.2.1-rc.1 Windows package candidate',
+            '',
+            '- This workflow builds and smoke-tests a prerelease candidate only.',
+            '- It does not sign Authenticode, publish a GitHub Release, or deploy the website.',
+            '- Hosted smoke covers install, installed-file hashes and uninstall; it is not clean-VM upgrade/rollback or two-device transfer acceptance.',
+            "- Source commit: $env:GITHUB_SHA"
+          ) | Add-Content -Encoding utf8 $env:GITHUB_STEP_SUMMARY
