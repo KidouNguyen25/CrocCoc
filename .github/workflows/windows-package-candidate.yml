@@ -82,8 +82,8 @@ jobs:
       - name: Smoke test install, installed hashes and uninstall
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           ./scripts/qa/smoke-installer.ps1 -PackageVersion 0.2.1-rc.1
-          if ($LASTEXITCODE -ne 0) { throw 'Installer smoke test failed.' }
 
       - name: Publish candidate artifacts (not a GitHub Release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
