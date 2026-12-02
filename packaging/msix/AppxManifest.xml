@@ -43,8 +43,8 @@
     </Application>
   </Applications>
   <Capabilities>
-    <uap:Capability Name="internetClient" />
-    <uap:Capability Name="privateNetworkClientServer" />
+    <Capability Name="internetClient" />
+    <Capability Name="privateNetworkClientServer" />
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
 </Package>
