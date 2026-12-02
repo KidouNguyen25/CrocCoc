@@ -4,6 +4,7 @@ type TrustResult = { state: string; version: string; expiresAt?: string }
 type TrustHost = { go?: { main?: { App?: { VerifyRelease?: () => Promise<TrustResult> } } } }
 const messages: Record<string, string> = {
   verified: 'Tệp ứng dụng khớp bản phát hành chính thức.',
+  store_package: 'Đã nhận diện gói MSIX CrocCoc. Kiểm tra giấy phép Microsoft Store tại mục bên dưới.',
   mismatch: 'Cảnh báo: tệp ứng dụng không khớp bản phát hành chính thức.',
   revoked: 'Cảnh báo: phiên bản đã bị thu hồi. Hãy tải bản mới từ website.',
   invalid_signature: 'Chữ ký phát hành không hợp lệ.',

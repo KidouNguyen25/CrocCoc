@@ -20,6 +20,7 @@ import { SendPanel } from './components/SendPanel.tsx'
 import { LANDiscovery } from './components/LANDiscovery.tsx'
 import { RelaySettings } from './components/RelaySettings.tsx'
 import { ReleaseTrustPanel, useReleaseTrust } from './components/ReleaseTrust.tsx'
+import { StoreVerificationPanel, useStoreVerification } from './components/StoreVerification.tsx'
 import { ReceivePanel } from './components/ReceivePanel.tsx'
 import { STATE_LABELS } from './utils/formatters.ts'
 import packageInfo from '../package.json'
@@ -50,6 +51,7 @@ export function App() {
   const [useMock, setUseMock] = useState(false)
   const [runtimeReady, setRuntimeReady] = useState(false)
   const releaseTrust = useReleaseTrust(runtimeReady && isDesktop && !useMock)
+  const storeVerification = useStoreVerification(isDesktop && !useMock)
   const [receiveDirectory, setReceiveDirectory] = useState('')
   const [sessionDirectory, setSessionDirectory] = useState('')
   const [decisionPending, setDecisionPending] = useState(false)
@@ -1051,6 +1053,7 @@ export function App() {
                   <div><dt>Giấy phép</dt><dd>Apache-2.0</dd></div>
                 </dl>
                 {isDesktop && !useMock && <ReleaseTrustPanel trust={releaseTrust} openWebsite={() => openProjectPage(VERIFY_URL)} />}
+                {isDesktop && !useMock && <StoreVerificationPanel verification={storeVerification} />}
                 <div className="alert-actions" style={{ marginTop: '16px', flexWrap: 'wrap' }}>
                   <button type="button" className="button secondary" onClick={() => void checkForUpdate()} disabled={checkingRelease}>{checkingRelease ? 'Đang kiểm tra...' : 'Kiểm tra bản mới'}</button>
                   <button type="button" className={releaseAvailable ? 'button primary' : 'button secondary'} onClick={() => openProjectPage(RELEASES_URL)}>Xem bản phát hành</button>

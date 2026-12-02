@@ -1,0 +1,133 @@
+name: Windows Store MSIX package (not submitted)
+
+on:
+  push:
+    branches:
+      - feature/microsoft-store-msix-auth
+    paths:
+      - '.github/workflows/windows-store-msix.yml'
+      - 'backend/**'
+      - 'branding/**'
+      - 'docs/microsoft-store.md'
+      - 'frontend/**'
+      - 'packaging/msix/**'
+      - 'scripts/build-store-msix.ps1'
+      - 'scripts/build-release.ps1'
+      - '*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'wails.json'
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: Three-part product version from wails.json
+        required: true
+        default: '0.2.1'
+        type: string
+      package_version:
+        description: Four-part MSIX package version
+        required: true
+        default: '0.2.1.0'
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+  artifact-metadata: write
+
+concurrency:
+  group: croccoc-windows-store-msix
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      RELEASE_VERSION: ${{ inputs.release_version || '0.2.1' }}
+      PACKAGE_VERSION: ${{ inputs.package_version || '0.2.1.0' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.21.0'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install pinned build tools
+        shell: pwsh
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+          if ($LASTEXITCODE -ne 0) { throw 'Wails install failed.' }
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          if ($LASTEXITCODE -ne 0) { throw 'govulncheck install failed.' }
+          "$(go env GOPATH)\bin" >> $env:GITHUB_PATH
+
+      - name: Validate release scripts and package identity
+        shell: pwsh
+        run: |
+          ./scripts/qa/check-release-scripts.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Release script validation failed.' }
+          [xml]$manifest = Get-Content -Raw packaging/msix/AppxManifest.xml
+          if ($manifest.Package.Identity.Name -cne 'KidouNguyen.CrocCoc') { throw 'Unexpected Store package identity.' }
+          if ($manifest.Package.Identity.Publisher -cne 'CN=D926380D-3C07-4163-95CE-88C37B154E72') { throw 'Unexpected Store publisher.' }
+
+      - name: Build reviewed Windows x64 app
+        shell: pwsh
+        run: |
+          ./scripts/build-release.ps1 -PackageVersion $env:RELEASE_VERSION -AllowWebTrustStable
+          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 application build failed.' }
+
+      - name: Build MSIX and run install/launch smoke
+        shell: pwsh
+        run: |
+          ./scripts/build-store-msix.ps1 -ReleaseVersion $env:RELEASE_VERSION -PackageVersion $env:PACKAGE_VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'Microsoft Store MSIX package build or smoke test failed.' }
+
+      - name: Attest unsigned Store upload package
+        if: github.event.repository.private == false
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: release/store/CrocCoc-${{ env.PACKAGE_VERSION }}-x64.msix
+
+      - name: Verify package provenance
+        if: github.event.repository.private == false
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify "release/store/CrocCoc-$env:PACKAGE_VERSION-x64.msix" --repo KidouNguyen25/CrocCoc
+          if ($LASTEXITCODE -ne 0) { throw 'Store MSIX provenance verification failed.' }
+
+      - name: Upload Partner Center package (not submitted)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: CrocCoc-${{ env.PACKAGE_VERSION }}-Microsoft-Store-MSIX
+          path: |
+            release/store/CrocCoc-${{ env.PACKAGE_VERSION }}-x64.msix
+            release/store/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Record Store submission boundary
+        if: always()
+        shell: pwsh
+        run: |
+          @(
+            "## CrocCoc Microsoft Store MSIX package",
+            "",
+            "- This workflow creates and smoke-tests an upload package only.",
+            "- It does not submit to Partner Center or change Store discoverability.",
+            "- The unsigned MSIX is the Store upload file; the self-signed copy is temporary local smoke-test material and is not uploaded.",
+            "- Package identity is read from the reserved Partner Center Product identity values.",
+            "- Source commit: $env:GITHUB_SHA"
+          ) | Add-Content -Encoding utf8 $env:GITHUB_STEP_SUMMARY
