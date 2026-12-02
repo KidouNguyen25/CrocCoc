@@ -148,9 +148,18 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not sign the temporary local smoke-test package." }
 
     Add-AppxPackage -Path $devMsix -ErrorAction Stop
-    $installedPackage = Get-AppxPackage -Name "KidouNguyen.CrocCoc" -ErrorAction Stop | Where-Object { $_.PackageFamilyName -eq $expectedPFN } | Select-Object -First 1
-    if (-not $installedPackage -or $installedPackage.Version.ToString() -ne $PackageVersion) {
-        throw "Installed MSIX identity/version does not match the expected Store product."
+    $installedCandidates = @(Get-AppxPackage -Name "KidouNguyen.CrocCoc" -ErrorAction Stop)
+    $candidateSummary = ($installedCandidates | ForEach-Object { "$($_.PackageFamilyName)@$($_.Version)" }) -join "; "
+    Write-Output "Installed CrocCoc package candidates: $candidateSummary"
+    $installedPackage = $installedCandidates | Where-Object { $_.Version.ToString() -eq $PackageVersion } | Select-Object -First 1
+    if (-not $installedPackage) {
+        throw "MSIX was added but no installed CrocCoc package has version $PackageVersion. Candidates: $candidateSummary"
+    }
+    $actualPFN = [string]$installedPackage.PackageFamilyName
+    $actualVersion = $installedPackage.Version.ToString()
+    Write-Output "Installed MSIX identity: PFN=$actualPFN; Version=$actualVersion"
+    if ($actualPFN -cne $expectedPFN) {
+        throw "Installed MSIX PFN mismatch. Actual PFN='$actualPFN'; expected Partner Center PFN='$expectedPFN'."
     }
 
     Start-Process -FilePath (Join-Path $env:WINDIR "explorer.exe") -ArgumentList "shell:AppsFolder\$expectedPFN!App"
