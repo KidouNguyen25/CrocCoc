@@ -39,10 +39,24 @@ New-Item -ItemType Directory -Path $assets -Force | Out-Null
 # current package; no Store account identifiers or receipts leave the device.
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not (Test-Path -LiteralPath $vswhere)) { throw "Visual Studio Installer vswhere.exe was not found." }
-$vsPath = (& $vswhere -latest -products "*" -property installationPath | Select-Object -First 1)
-if ($LASTEXITCODE -ne 0 -or -not $vsPath) { throw "Visual Studio C++ Build Tools are required for Store license helper." }
-$vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
-if (-not (Test-Path -LiteralPath $vcvars)) { throw "MSVC x64 build environment is unavailable." }
+$vsCandidates = @()
+$vsCandidates += @(& $vswhere -latest -prerelease -property installationPath 2>$null)
+$vsCandidates += @(& $vswhere -all -prerelease -property installationPath 2>$null)
+$vsPath = $vsCandidates |
+    Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ "VC\Auxiliary\Build\vcvars64.bat")) } |
+    Select-Object -First 1
+if (-not $vsPath) {
+    $vcvarsFallback = Get-ChildItem -Path (Join-Path ${env:ProgramFiles} "Microsoft Visual Studio"),(Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio") -Filter "vcvars64.bat" -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -match "\\VC\\Auxiliary\\Build\\vcvars64\.bat$" } |
+        Select-Object -First 1
+    if ($vcvarsFallback) { $vcvars = $vcvarsFallback.FullName }
+}
+else {
+    $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+}
+if (-not $vcvars -or -not (Test-Path -LiteralPath $vcvars)) {
+    throw "Visual Studio C++ Build Tools are required for Store license helper. Install the Desktop development with C++ workload."
+}
 $helperSource = Join-Path $repoRoot "packaging\msix\StoreLicenseProbe.cpp"
 $helperOutput = Join-Path $stage "CrocCoc.StoreLicenseProbe.exe"
 $compile = 'call "' + $vcvars + '" >nul && cl.exe /nologo /EHsc /std:c++20 /O2 /MT /DUNICODE /D_UNICODE "' + $helperSource + '" /link windowsapp.lib /OUT:"' + $helperOutput + '"'

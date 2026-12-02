@@ -2,8 +2,9 @@
 
 This is a separate distribution channel from the direct-download EXE/ZIP release.
 
-- Direct download remains the existing Inno Setup EXE + portable ZIP, verified with CrocCoc Ed25519 Web Trust.
+- Direct download remains the existing Inno Setup EXE + portable ZIP, verified with CrocCoc Ed25519 Web Trust and updated by the direct-download updater.
 - Microsoft Store uses a Store-identified x64 MSIX package. Windows validates the package signature and package identity; the app also queries the Store license for the current user.
+- The Store package disables the EXE/ZIP self-updater and relies on Microsoft Store automatic updates, so an EXE update can never overwrite a Store-managed MSIX installation.
 - A temporary Store-service/network failure is informational and never disables file transfer. The app must remain usable offline after installation.
 - Do not upload or distribute the temporary `*-dev-signed.msix`, `.cer`, or `.pfx` files.
 
