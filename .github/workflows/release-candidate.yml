@@ -106,8 +106,8 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
+          $ErrorActionPreference = 'Stop'
           ./scripts/qa/smoke-installer.ps1 -PackageVersion $env:RELEASE_VERSION
-          if ($LASTEXITCODE -ne 0) { throw 'Installer smoke test failed.' }
       - name: Attest final release assets (public repository)
         if: github.event.repository.private == false
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6

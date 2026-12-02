@@ -387,7 +387,7 @@ export function App() {
     if (previousRoute.current !== route) {
       previousRoute.current = route
       heading.focus({ preventScroll: true })
-      window.scrollTo(0, 0)
+      mainRef.current?.scrollTo({ top: 0, behavior: 'auto' })
     }
   }, [route])
 
