@@ -148,7 +148,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not sign the temporary local smoke-test package." }
 
     Add-AppxPackage -Path $devMsix -ErrorAction Stop
-    $installedPackage = Get-AppxPackage -PackageFamilyName $expectedPFN -ErrorAction Stop
+    $installedPackage = Get-AppxPackage -Name "KidouNguyen.CrocCoc" -ErrorAction Stop | Where-Object { $_.PackageFamilyName -eq $expectedPFN } | Select-Object -First 1
     if (-not $installedPackage -or $installedPackage.Version.ToString() -ne $PackageVersion) {
         throw "Installed MSIX identity/version does not match the expected Store product."
     }

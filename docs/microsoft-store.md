@@ -1,6 +1,6 @@
 # CrocCoc — Microsoft Store MSIX channel
 
-This is a separate distribution channel from the direct-download EXE/ZIP release.
+This is a separate distribution channel from the direct-download EXE/ZIP release. Suggested Vietnamese/English Store listing copy and screenshot plan are in [microsoft-store-listing-draft.md](microsoft-store-listing-draft.md).
 
 - Direct download remains the existing Inno Setup EXE + portable ZIP, verified with CrocCoc Ed25519 Web Trust and updated by the direct-download updater.
 - Microsoft Store uses a Store-identified x64 MSIX package. Windows validates the package signature and package identity; the app also queries the Store license for the current user.
