@@ -5,7 +5,7 @@ import (
 	"errors"
 )
 
-const ExpectedPackageFamilyName = "KidouNguyen.CrocCoc_gdcah4yhjgdw"
+const ExpectedPackageFamilyName = "KidouNguyen.CrocCoc_gdcah4yhjdgdw"
 
 type Result struct {
 	Channel           string `json:"channel"`

@@ -20,7 +20,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $releaseStage "bin\croccoc-engine.ex
 }
 
 $publisher = "CN=D926380D-3C07-4163-95CE-88C37B154E72"
-$expectedPFN = "KidouNguyen.CrocCoc_gdcah4yhjgdw"
+$expectedPFN = "KidouNguyen.CrocCoc_gdcah4yhjdgdw"
 $storeRoot = Join-Path $repoRoot "release\store"
 $stage = Join-Path $storeRoot "package"
 $assets = Join-Path $stage "Assets"
