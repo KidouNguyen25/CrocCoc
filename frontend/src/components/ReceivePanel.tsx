@@ -139,7 +139,7 @@ export function ReceivePanel({
       </header>
 
       <form
-        className={isMock ? 'panel narrow form-panel preview-form' : 'panel narrow form-panel'}
+        className={isMock ? 'panel receive-form form-panel preview-form' : 'panel receive-form form-panel'}
         id="receive-form"
         onSubmit={handleStart}
         noValidate
@@ -159,66 +159,68 @@ export function ReceivePanel({
           )}
         </div>
 
-        <label htmlFor="receive-code">Mã Croc</label>
-        <div className="code-input-group">
-          <input
-            id="receive-code"
-            ref={codeInputRef}
-            type="text"
-            placeholder="Nhập mã hoặc dán lời nhắn chia sẻ"
-            value={code}
-            onChange={(e) => {
-              setCode(e.target.value)
-              setErrorMsg('')
-              setFeedback('')
-            }}
-            autoComplete="off"
-            spellCheck="false"
-            maxLength={96}
-            disabled={busy}
-            aria-invalid={Boolean(errorMsg)}
-            aria-describedby="receive-feedback"
-          />
-          {!isMock && (
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => void handlePasteCode()}
-              disabled={busy}
-              title="Dán từ clipboard"
-            >
-              Dán
-            </button>
-          )}
-        </div>
-
-        {!isMock && (
-          <>
-            <label htmlFor="receive-dir" style={{ marginTop: '16px' }}>
-              Thư mục lưu tệp
-            </label>
-            <div className="dir-input-group">
+        <div className="receive-fields">
+          <div className="receive-field">
+            <label htmlFor="receive-code">Mã Croc</label>
+            <div className="code-input-group">
               <input
-                id="receive-dir"
+                id="receive-code"
+                ref={codeInputRef}
                 type="text"
-                placeholder={onSelectReceiveDirectory ? 'Chọn thư mục lưu trên máy tính' : 'Thư mục nhận (VD: Downloads)'}
-                value={outputDir}
-                onChange={(e) => onOutputDirChange(e.target.value)}
+                placeholder="Nhập mã hoặc dán lời nhắn chia sẻ"
+                value={code}
+                onChange={(e) => {
+                  setCode(e.target.value)
+                  setErrorMsg('')
+                  setFeedback('')
+                }}
+                autoComplete="off"
+                spellCheck="false"
+                maxLength={96}
                 disabled={busy}
+                aria-invalid={Boolean(errorMsg)}
+                aria-describedby="receive-feedback"
               />
-              {onSelectReceiveDirectory && (
+              {!isMock && (
                 <button
                   type="button"
                   className="button secondary"
-                  onClick={() => void handleSelectFolder()}
+                  onClick={() => void handlePasteCode()}
                   disabled={busy}
+                  title="Dán từ clipboard"
                 >
-                  Chọn
+                  Dán
                 </button>
               )}
             </div>
-          </>
-        )}
+          </div>
+
+          {!isMock && (
+            <div className="receive-field">
+              <label htmlFor="receive-dir">Thư mục lưu tệp</label>
+              <div className="dir-input-group">
+                <input
+                  id="receive-dir"
+                  type="text"
+                  placeholder={onSelectReceiveDirectory ? 'Chọn thư mục lưu trên máy tính' : 'Thư mục nhận (VD: Downloads)'}
+                  value={outputDir}
+                  onChange={(e) => onOutputDirChange(e.target.value)}
+                  disabled={busy}
+                />
+                {onSelectReceiveDirectory && (
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => void handleSelectFolder()}
+                    disabled={busy}
+                  >
+                    Chọn
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
         {errorMsg ? (
           <p className="panel-note" id="receive-feedback" role="status" data-error="">

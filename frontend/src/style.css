@@ -562,6 +562,52 @@ main {
   max-width: 640px;
 }
 
+/* Receive flow: keep the connection code and save location together above the fold. */
+.screen#nhan .intro {
+  margin-bottom: 24px;
+}
+
+.screen#nhan .intro h1 {
+  font-size: clamp(36px, 4.2vw, 52px);
+  margin-bottom: 8px;
+}
+
+.receive-form {
+  max-width: 860px;
+}
+
+.receive-form .panel-head {
+  margin-bottom: 14px;
+}
+
+.receive-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 16px;
+}
+
+.receive-field {
+  min-width: 0;
+}
+
+.receive-field label {
+  margin: 0 0 8px;
+}
+
+.receive-form .panel-note,
+.receive-form .panel-foot {
+  margin-top: 14px;
+}
+
+.receive-form.preview-form {
+  max-width: 560px;
+}
+
+.receive-form.preview-form .receive-fields {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .form-panel label {
   font-size: 14px;
   color: var(--muted);
@@ -1006,6 +1052,9 @@ main {
   }
   .panel {
     padding: 16px;
+  }
+  .receive-fields {
+    grid-template-columns: minmax(0, 1fr);
   }
   nav {
     grid-template-columns: repeat(2, minmax(0, 1fr));
