@@ -40,7 +40,7 @@ CrocCoc là ứng dụng desktop mã nguồn mở sử dụng [croc](https://git
 Các gói sẽ được cung cấp tại [GitHub Releases](https://github.com/KidouNguyen25/CrocCoc/releases).
 
 > [!NOTE]
-> Phiên bản 0.1.0 đang chuẩn bị phát hành. Bản ứng viên chưa ký Authenticode có thể gặp cảnh báo SmartScreen. Bản ổn định chỉ được công bố sau khi hoàn tất nghiệm thu và ký số. Xem [chính sách ký số](CODE_SIGNING.md) và [checklist phát hành](docs/release-checklist.md).
+> `0.2.1-rc.1` là ứng viên Windows x64 hiện tại. GitHub Actions đã build gói và kiểm tra cài đặt, hash tệp đã cài cùng thao tác gỡ cài đặt trên runner Windows. Đây chưa phải GitHub Release chính thức. Bản phát hành sẽ được đăng sau khi PR và cổng phát hành được duyệt. Gói chưa có chữ ký Authenticode nên SmartScreen có thể cảnh báo; cơ chế xác minh web-trust và build provenance chỉ được gắn qua protected release workflow. Xem [chính sách ký số](CODE_SIGNING.md) và [checklist phát hành](docs/release-checklist.md).
 
 ## Cách sử dụng
 

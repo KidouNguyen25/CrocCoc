@@ -63,13 +63,16 @@ và luôn xác minh mã băm SHA-256 trước khi chạy.
     biến này khỏi môi trường tiến trình chính, và truyền cho tiến trình con
     bin\croccoc-engine.exe qua pipe stdin riêng, không đưa vào argv hay env.
 
-4. Kiểm tra toàn vẹn gói & Lưu ý bản Pre-release MVP
+4. Kiểm tra toàn vẹn gói & Lưu ý bản Pre-release 0.2.1-rc.1
 ----------------------------------------------------
 - Kiểm tra mã băm SHA-256 của các tệp bằng PowerShell và đối chiếu với SHA256SUMS.txt:
 
     Get-FileHash .\CrocCoc.exe, .\bin\croccoc-engine.exe -Algorithm SHA256
 
-- Bản phát hành thử nghiệm (Pre-release MVP) chưa ký chữ ký số Authenticode nên
-  Windows SmartScreen có thể hiển thị cảnh báo với tệp thực thi mới tải về. Hãy
-  xác minh SHA256SUMS.txt khớp với bản công bố trên trang GitHub Release trước
-  khi chạy.
+- Các gói CrocCoc hiện chưa có chữ ký Authenticode; Windows SmartScreen có thể
+  cảnh báo với tệp thực thi mới tải về. Chỉ tải gói từ GitHub Release chính thức
+  và xác minh SHA256SUMS.txt trước khi chạy. Khi một bản phát hành chính thức
+  được công bố, hãy kiểm tra trust.json bằng Verification Center tại /verify.
+  Chữ ký web-trust xác minh đúng bytes phát hành nhưng không thay thế chứng thư
+  Authenticode và không loại bỏ cảnh báo SmartScreen. Artifact CI chưa phải
+  bản phát hành chính thức và không được dùng thay cho gói đã công bố.

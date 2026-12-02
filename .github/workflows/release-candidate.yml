@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release version (e.g. 0.1.0-mvp.4 or 0.1.0)
+        description: Release version (e.g. 0.2.1-rc.1 or 0.2.1)
         required: true
         type: string
       allow_stable_web_trust:
