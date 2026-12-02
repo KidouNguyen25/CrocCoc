@@ -76,22 +76,21 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/qa/check-release-scripts.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Release script validation failed.' }
           [xml]$manifest = Get-Content -Raw packaging/msix/AppxManifest.xml
-          if ($manifest.Package.Identity.Name -cne 'KidouNguyen.CrocCoc') { throw 'Unexpected Store package identity.' }
-          if ($manifest.Package.Identity.Publisher -cne 'CN=D926380D-3C07-4163-95CE-88C37B154E72') { throw 'Unexpected Store publisher.' }
+          $identity = $manifest.SelectSingleNode("/*[local-name()='Package']/*[local-name()='Identity']")
+          if (-not $identity) { throw 'Missing MSIX package identity.' }
+          if ($identity.GetAttribute('Name') -cne 'KidouNguyen.CrocCoc') { throw 'Unexpected Store package identity.' }
+          if ($identity.GetAttribute('Publisher') -cne 'CN=D926380D-3C07-4163-95CE-88C37B154E72') { throw 'Unexpected Store publisher.' }
 
       - name: Build reviewed Windows x64 app
         shell: pwsh
         run: |
           ./scripts/build-release.ps1 -PackageVersion $env:RELEASE_VERSION -AllowWebTrustStable
-          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 application build failed.' }
 
       - name: Build MSIX and run install/launch smoke
         shell: pwsh
         run: |
           ./scripts/build-store-msix.ps1 -ReleaseVersion $env:RELEASE_VERSION -PackageVersion $env:PACKAGE_VERSION
-          if ($LASTEXITCODE -ne 0) { throw 'Microsoft Store MSIX package build or smoke test failed.' }
 
       - name: Attest unsigned Store upload package
         if: github.event.repository.private == false
