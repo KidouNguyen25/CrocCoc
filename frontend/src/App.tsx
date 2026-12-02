@@ -20,6 +20,7 @@ import { SendPanel } from './components/SendPanel.tsx'
 import { LANDiscovery } from './components/LANDiscovery.tsx'
 import { RelaySettings } from './components/RelaySettings.tsx'
 import { ReleaseTrustPanel, useReleaseTrust } from './components/ReleaseTrust.tsx'
+import { StoreVerificationPanel, useStoreVerification } from './components/StoreVerification.tsx'
 import { ReceivePanel } from './components/ReceivePanel.tsx'
 import { STATE_LABELS } from './utils/formatters.ts'
 import packageInfo from '../package.json'
@@ -27,6 +28,7 @@ import packageInfo from '../package.json'
 const RELEASES_URL = 'https://github.com/KidouNguyen25/CrocCoc/releases'
 const PROJECT_URL = 'https://github.com/KidouNguyen25/CrocCoc'
 const VERIFY_URL = 'https://croccoc.vercel.app/verify'
+const STORE_LISTING_URL = 'https://apps.microsoft.com/detail/9NQRCVL8CWJ1'
 
 type SnapshotProbeResult = { lost: boolean; backendMissing: boolean }
 
@@ -50,6 +52,9 @@ export function App() {
   const [useMock, setUseMock] = useState(false)
   const [runtimeReady, setRuntimeReady] = useState(false)
   const releaseTrust = useReleaseTrust(runtimeReady && isDesktop && !useMock)
+  const storeVerification = useStoreVerification(isDesktop && !useMock)
+  const isStorePackage = storeVerification.result?.channel === 'microsoft-store'
+  const isPackagedApp = isStorePackage || storeVerification.result?.channel === 'other-package'
   const [receiveDirectory, setReceiveDirectory] = useState('')
   const [sessionDirectory, setSessionDirectory] = useState('')
   const [decisionPending, setDecisionPending] = useState(false)
@@ -96,6 +101,18 @@ export function App() {
   const preparingUpdate = useRef(false)
 
   async function checkForUpdate(automatic = false) {
+    if (isPackagedApp) {
+      setReleaseAvailable(false)
+      setReleaseVersion('')
+      setReleaseMessage(isStorePackage
+        ? 'Bản Microsoft Store nhận cập nhật tự động qua Microsoft Store. CrocCoc không dùng bộ cập nhật EXE/ZIP cho kênh này.'
+        : 'Đây là gói MSIX khác kênh Store CrocCoc đã đăng ký. Hãy cập nhật qua nguồn quản lý gói đã cài đặt ứng dụng.')
+      return
+    }
+    if (isDesktop && !useMock && !storeVerification.result) {
+      if (!automatic) setReleaseMessage('Đang xác minh kênh phân phối trước khi kiểm tra cập nhật…')
+      return
+    }
     if (releaseCheckInFlight.current) return
     releaseCheckInFlight.current = true
     setCheckingRelease(true)
@@ -311,11 +328,17 @@ export function App() {
   const busy = !runtimeReady || pending || installingUpdate
 
   useEffect(() => {
-    if (!runtimeReady || !isDesktop || useMock || !autoCheck) return
+    if (!runtimeReady || !isDesktop || useMock || !autoCheck || !storeVerification.result || isPackagedApp) return
     return scheduleUpdateChecks(() => checkForUpdate(true))
-  }, [runtimeReady, isDesktop, useMock, autoCheck])
+  }, [runtimeReady, isDesktop, useMock, autoCheck, storeVerification.result, isPackagedApp])
 
   async function prepareRelease(version: string) {
+    if (isPackagedApp) {
+      setUpdatePreparation(isStorePackage
+        ? 'Bản Microsoft Store được cập nhật tự động qua Microsoft Store.'
+        : 'Gói MSIX này phải được cập nhật qua nguồn quản lý gói đã cài đặt ứng dụng.')
+      return
+    }
     if (!version || busy || transferBusy || preparingUpdate.current) return
     const prepare = clientRef.current.prepareUpdate
     if (!prepare) {
@@ -326,7 +349,9 @@ export function App() {
     setUpdatePreparation('Đang tải và xác minh bản cập nhật…')
     try {
       const result = await prepare(version)
-      if (result.state === 'ready' && result.version === version) {
+      if (result.state === 'managed_by_store') {
+        setUpdatePreparation('Bản Microsoft Store được cập nhật tự động qua Microsoft Store.')
+      } else if (result.state === 'ready' && result.version === version) {
         setInstallableVersion(result.canInstall ? version : '')
         setUpdatePreparation(result.canInstall
           ? 'Bản cập nhật đã sẵn sàng. Ứng dụng sẽ khởi động lại sau khi cài.'
@@ -345,7 +370,7 @@ export function App() {
   }
 
   async function installPreparedUpdate() {
-    if (busy || transferBusy || installingUpdate || installableVersion !== releaseVersion || !clientRef.current.applyUpdate) return
+    if (isPackagedApp || busy || transferBusy || installingUpdate || installableVersion !== releaseVersion || !clientRef.current.applyUpdate) return
     if (!window.confirm('Cập nhật CrocCoc và khởi động lại?')) return
     setInstallingUpdate(true)
     try {
@@ -358,11 +383,11 @@ export function App() {
 
   useEffect(() => {
     const attemptKey = releaseVersion + ':' + releaseCheckEpoch
-    if (!isDesktop || useMock || busy || transferBusy || !autoDownload || !releaseAvailable || !releaseVersion ||
+    if (!isDesktop || useMock || isPackagedApp || !storeVerification.result || busy || transferBusy || !autoDownload || !releaseAvailable || !releaseVersion ||
       attemptedUpdate.current === attemptKey || preparingUpdate.current) return
     attemptedUpdate.current = attemptKey
     void prepareRelease(releaseVersion)
-  }, [isDesktop, useMock, busy, transferBusy, autoDownload, releaseAvailable, releaseVersion, releaseCheckEpoch])
+  }, [isDesktop, useMock, isPackagedApp, storeVerification.result, busy, transferBusy, autoDownload, releaseAvailable, releaseVersion, releaseCheckEpoch])
   const activeRoute = sessionMetaRef.current.get(selectedTransferID || '')?.direction === 'receive' ? 'nhan' : 'gui'
   const blockedRoute = undefined
   const activeTransferID = update?.transferID
@@ -653,7 +678,7 @@ export function App() {
     }
   }
 
-  const openProjectPage = (url: typeof RELEASES_URL | typeof PROJECT_URL | typeof VERIFY_URL) => {
+  const openProjectPage = (url: typeof RELEASES_URL | typeof PROJECT_URL | typeof VERIFY_URL | typeof STORE_LISTING_URL) => {
     // Never navigate the privileged desktop WebView to an external page.
     const host = window as Window & { go?: unknown; runtime?: { BrowserOpenURL?: (url: string) => void } }
     if (isDesktop || hasDesktopRuntime || host.go || host.runtime) {
@@ -1051,13 +1076,29 @@ export function App() {
                   <div><dt>Giấy phép</dt><dd>Apache-2.0</dd></div>
                 </dl>
                 {isDesktop && !useMock && <ReleaseTrustPanel trust={releaseTrust} openWebsite={() => openProjectPage(VERIFY_URL)} />}
+                {isDesktop && !useMock && <StoreVerificationPanel verification={storeVerification} />}
                 <div className="alert-actions" style={{ marginTop: '16px', flexWrap: 'wrap' }}>
-                  <button type="button" className="button secondary" onClick={() => void checkForUpdate()} disabled={checkingRelease}>{checkingRelease ? 'Đang kiểm tra...' : 'Kiểm tra bản mới'}</button>
-                  <button type="button" className={releaseAvailable ? 'button primary' : 'button secondary'} onClick={() => openProjectPage(RELEASES_URL)}>Xem bản phát hành</button>
-                  <button type="button" className="button secondary" onClick={() => openProjectPage(PROJECT_URL)}>GitHub</button>
+                  {isStorePackage ? (
+                    <>
+                      <button type="button" className="button primary" onClick={() => openProjectPage(STORE_LISTING_URL)}>Mở Microsoft Store</button>
+                      <button type="button" className="button secondary" onClick={() => openProjectPage(PROJECT_URL)}>GitHub</button>
+                    </>
+                  ) : isPackagedApp ? (
+                    <button type="button" className="button secondary" onClick={() => openProjectPage(PROJECT_URL)}>GitHub</button>
+                  ) : (
+                    <>
+                      <button type="button" className="button secondary" onClick={() => void checkForUpdate()} disabled={checkingRelease}>{checkingRelease ? 'Đang kiểm tra...' : 'Kiểm tra bản mới'}</button>
+                      <button type="button" className={releaseAvailable ? 'button primary' : 'button secondary'} onClick={() => openProjectPage(RELEASES_URL)}>Xem bản phát hành</button>
+                      <button type="button" className="button secondary" onClick={() => openProjectPage(PROJECT_URL)}>GitHub</button>
+                    </>
+                  )}
                   <button type="button" className="button secondary" onClick={() => void copyDiagnostics()}>Sao chép chẩn đoán</button>
                 </div>
-                {isDesktop && !useMock && (
+                {isDesktop && !useMock && (isPackagedApp ? (
+                  <p className="panel-note" role="status">{isStorePackage
+                    ? 'Phiên bản Microsoft Store nhận cập nhật tự động từ Store. Cơ chế tự tải và cài EXE/ZIP được tắt để không ghi đè gói MSIX.'
+                    : 'Đây là gói MSIX. Hãy nhận cập nhật từ nguồn đã cài đặt ứng dụng; CrocCoc không chạy bộ cập nhật EXE/ZIP.'}</p>
+                ) : (
                   <div style={{ marginTop: '16px' }}>
                     {clientRef.current.setNotificationsEnabled && (
                       <>
@@ -1085,7 +1126,7 @@ export function App() {
                     {releaseAvailable && <button type="button" className="button secondary" disabled={busy} onClick={() => void prepareRelease(releaseVersion)}>Thử tải bản cập nhật</button>}
                     <p className="panel-note" role="status">{updatePreparation}</p>
                   </div>
-                )}
+                ))}
                 <p className="panel-note" role="status" aria-live="polite">{releaseMessage}</p>
                 <p className="panel-note" role="status">{diagnosticsMessage}</p>
 

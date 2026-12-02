@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 
+	"croccoc/backend/storeauth"
 	"croccoc/backend/updater"
 )
 
@@ -37,6 +38,9 @@ func (a *App) VerifyRelease() updater.TrustResult {
 	version := strings.TrimSpace(releaseTrustBuildVersion)
 	if version == "" {
 		version = config.Info.ProductVersion
+	}
+	if storeauth.IsCrocCocStorePackage() {
+		return updater.TrustResult{State: "store_package", Version: version}
 	}
 	key, err := hex.DecodeString(strings.TrimSpace(releaseTrustPublicKeyHex))
 	if err != nil || len(key) != ed25519.PublicKeySize || runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {

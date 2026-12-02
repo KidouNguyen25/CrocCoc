@@ -64,7 +64,7 @@ export type PathSelectionKind = 'sendFiles' | 'sendDirectory' | 'receiveDirector
 
 export type ShareChannel = 'email' | 'zalo' | 'messenger'
 
-export type UpdatePreparation = { state: 'ready' | 'busy' | 'unconfigured'; version?: string; canInstall?: boolean }
+export type UpdatePreparation = { state: 'ready' | 'busy' | 'unconfigured' | 'managed_by_store'; version?: string; canInstall?: boolean }
 
 export type DroppedSource = { path: string; name: string; size: number; isDirectory: boolean }
 export type RelayConfiguration = { mode: 'default' | 'private' | 'invalid' | 'unsupported'; address?: string; locked: boolean }

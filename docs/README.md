@@ -12,6 +12,9 @@
 | [Truy vết](traceability.md) | Yêu cầu → điểm thực hiện → ca | 29148, 29119-3 |
 | [Cấu hình](configuration-management.md) | Baseline, pin, cập nhật và version | 15289 |
 | [Phát hành](release.md) | Build, đóng gói, kiểm, bàn giao | 15289 |
+| [Microsoft Store](microsoft-store.md) | MSIX, package identity, xác thực license và Partner Center | Microsoft Store |
+| [Privacy policy draft](privacy-policy-draft.md) | Bản nháp công khai dữ liệu, relay, cập nhật và license Store; cần chủ dự án duyệt | Microsoft Store |
+| [Store listing draft](microsoft-store-listing-draft.md) | Nội dung mô tả Việt/Anh, tính năng, yêu cầu và checklist ảnh Store | Microsoft Store |
 
 Các chuẩn là hướng tổ chức hồ sơ, không phải tuyên bố chứng nhận hay đối chiếu toàn bộ điều khoản. Mốc 25/12/2026 là lịch sử. [Notion](https://kidounguyen.notion.site/CrocCoc-41cf424aba708182998fe301aaed3636) là tham khảo, chưa được đối chiếu về ticket hoặc cam kết.
 
