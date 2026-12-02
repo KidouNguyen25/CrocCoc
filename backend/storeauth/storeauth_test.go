@@ -49,3 +49,10 @@ func TestParseLicenseProbe(t *testing.T) {
 		}
 	})
 }
+
+func TestExpectedPackageFamilyNameMatchesPartnerCenterIdentity(t *testing.T) {
+	const want = "KidouNguyn.CrocCoc_gdcah4yhjdgdw"
+	if ExpectedPackageFamilyName != want {
+		t.Fatalf("ExpectedPackageFamilyName = %q, want %q", ExpectedPackageFamilyName, want)
+	}
+}

@@ -14,11 +14,11 @@ Use **Apps and games → CrocCoc → Product identity** as the source of truth. 
 
 | Manifest field | Value |
 |---|---|
-| Identity Name | `KidouNguyen.CrocCoc` |
+| Identity Name | `KidouNguyn.CrocCoc` |
 | Identity Publisher | `CN=D926380D-3C07-4163-95CE-88C37B154E72` |
 | PublisherDisplayName | `Kidou Nguyen` |
 | Store ID | `9NQRCVL8CWJ1` |
-| Package Family Name | `KidouNguyen.CrocCoc_gdcah4yhjdgdw` |
+| Package Family Name | `KidouNguyn.CrocCoc_gdcah4yhjdgdw` |
 | Architecture | `x64` |
 | Minimum Windows version | Windows 10 22H2 (`10.0.19045.0`) or Windows 11 |
 | Package version for this submission | `0.2.1.0` |

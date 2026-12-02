@@ -20,7 +20,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $releaseStage "bin\croccoc-engine.ex
 }
 
 $publisher = "CN=D926380D-3C07-4163-95CE-88C37B154E72"
-$expectedPFN = "KidouNguyen.CrocCoc_gdcah4yhjdgdw"
+$expectedPFN = "KidouNguyn.CrocCoc_gdcah4yhjdgdw"
 $storeRoot = Join-Path $repoRoot "release\store"
 $stage = Join-Path $storeRoot "package"
 $assets = Join-Path $stage "Assets"
@@ -111,7 +111,7 @@ $manifest | Set-Content -LiteralPath $manifestPath -Encoding utf8
 # Confirm the package identity values before MakeAppx sees the manifest.
 [xml]$manifestXml = Get-Content -Raw $manifestPath
 $identity = $manifestXml.Package.Identity
-if ($identity.Name -cne "KidouNguyen.CrocCoc" -or $identity.Publisher -cne $publisher -or
+if ($identity.Name -cne "KidouNguyn.CrocCoc" -or $identity.Publisher -cne $publisher -or
     $identity.Version -cne $PackageVersion -or $identity.ProcessorArchitecture -cne "x64") {
     throw "MSIX identity does not match CrocCoc Partner Center product identity."
 }
@@ -148,7 +148,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not sign the temporary local smoke-test package." }
 
     Add-AppxPackage -Path $devMsix -ErrorAction Stop
-    $installedCandidates = @(Get-AppxPackage -Name "KidouNguyen.CrocCoc" -ErrorAction Stop)
+    $installedCandidates = @(Get-AppxPackage -Name "KidouNguyn.CrocCoc" -ErrorAction Stop)
     $candidateSummary = ($installedCandidates | ForEach-Object { "$($_.PackageFamilyName)@$($_.Version)" }) -join "; "
     Write-Output "Installed CrocCoc package candidates: $candidateSummary"
     $installedPackage = $installedCandidates | Where-Object { $_.Version.ToString() -eq $PackageVersion } | Select-Object -First 1

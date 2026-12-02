@@ -5,7 +5,7 @@
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap rescap">
   <Identity
-    Name="KidouNguyen.CrocCoc"
+    Name="KidouNguyn.CrocCoc"
     Publisher="CN=D926380D-3C07-4163-95CE-88C37B154E72"
     Version="__PACKAGE_VERSION__"
     ProcessorArchitecture="x64" />
