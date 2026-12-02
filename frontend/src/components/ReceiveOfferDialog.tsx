@@ -1,16 +1,23 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReceiveOffer } from '../transfer.ts'
 import { formatBytes } from '../utils/formatters.ts'
 
 interface ReceiveOfferDialogProps {
   offer: ReceiveOffer
-  onDecide: (accept: boolean) => void
+  onDecide: (accept: boolean, paths?: string[]) => void
   disabled?: boolean
   error?: string
 }
 
 export function ReceiveOfferDialog({ offer, onDecide, disabled = false, error }: ReceiveOfferDialogProps) {
   const { fileCount, totalBytes, items, expiresAt } = offer
+  const leaves = useMemo(() => {
+    const parents = new Set(items.map(item => item.path.slice(0, item.path.lastIndexOf('/'))).filter((path, index) => items[index].path.includes('/') && path))
+    return items.filter(item => item.type === 'file' || (item.type === 'directory' && !parents.has(item.path)))
+  }, [items])
+  const [selected, setSelected] = useState(() => new Set(leaves.map(item => item.path)))
+  const selectedItems = leaves.filter(item => selected.has(item.path))
+  const selectedBytes = selectedItems.reduce((sum, item) => sum + BigInt(item.sizeBytes || '0'), 0n)
   const dialogRef = useRef<HTMLDivElement>(null)
   const previouslyFocused = useRef<HTMLElement | null>(null)
   const disabledRef = useRef(disabled)
@@ -83,11 +90,20 @@ export function ReceiveOfferDialog({ offer, onDecide, disabled = false, error }:
           </p>
         </div>
 
+        {offer.selective && (
+          <div className="offer-summary">
+            <button type="button" className="button secondary" disabled={disabled} onClick={() => setSelected(new Set(leaves.map(item => item.path)))}>Chọn tất cả</button>
+            {' '}
+            <button type="button" className="button secondary" disabled={disabled} onClick={() => setSelected(new Set())}>Bỏ chọn tất cả</button>
+            <p aria-live="polite">Đã chọn {selectedItems.length}/{leaves.length} mục • {formatBytes(selectedBytes.toString())}</p>
+          </div>
+        )}
         <div className="offer-items-box">
           <ul className="offer-items-list" role="list">
-            {items.map((item, index) => (
+            {(offer.selective ? leaves : items).map((item, index) => (
               <li key={index} className="offer-item">
                 <span className="file-label">
+                  {offer.selective && <input type="checkbox" aria-label={`Nhận ${item.path}`} checked={selected.has(item.path)} disabled={disabled} onChange={e => setSelected(previous => { const next = new Set(previous); if (e.target.checked) next.add(item.path); else next.delete(item.path); return next })} />}
                   <svg className="icon" aria-hidden="true">
                     <use href="#i-file" />
                   </svg>
@@ -117,8 +133,8 @@ export function ReceiveOfferDialog({ offer, onDecide, disabled = false, error }:
             type="button"
             className="button primary btn-accept"
             autoFocus
-            onClick={() => onDecide(true)}
-            disabled={disabled}
+            onClick={() => onDecide(true, offer.selective ? selectedItems.map(item => item.path) : undefined)}
+            disabled={disabled || (offer.selective && selectedItems.length === 0)}
           >
             Chấp nhận tải về
           </button>

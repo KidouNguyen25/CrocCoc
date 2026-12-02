@@ -1,3 +1,4 @@
+import { describeTransferError } from '../utils/transferErrors.ts'
 import { useState } from 'react'
 import type { TransferUpdate } from '../transfer.ts'
 import { isRunning } from '../transfer.ts'
@@ -66,9 +67,7 @@ export function TransferProgress({
         setTimeout(() => setCopied(false), 2000)
       } catch (err) {
         setCopyError(
-          err instanceof Error
-            ? err.message
-            : 'Không thể sao chép mã an toàn (COPY_UNSAFE). Vui lòng đọc mã trực tiếp trên màn hình.',
+          describeTransferError(err, 'Không thể sao chép mã an toàn (COPY_UNSAFE). Vui lòng đọc mã trực tiếp trên màn hình.'),
         )
       }
       return
@@ -114,7 +113,7 @@ export function TransferProgress({
 
       {/* Description / Message */}
       <p className="status-desc">
-        {message || (error ? error.message : STATE_DESCRIPTIONS[state])}
+        {error ? describeTransferError(error, STATE_DESCRIPTIONS[state]) : message || STATE_DESCRIPTIONS[state]}
       </p>
 
       {/* Progress Bar during active transfer */}

@@ -28,14 +28,21 @@ const (
 )
 
 func main() {
+	if handleUpdateHelper() || !allowUpdateStartup() {
+		return
+	}
 	app := newApp(transfer.NewUnavailableService())
+	_, envAddress := os.LookupEnv("CROCCOC_RELAY_ADDRESS")
+	_, envPassword := os.LookupEnv("CROCCOC_RELAY_PASSWORD")
+	app.relayEnvLocked = envAddress || envPassword
 	app.transfers = transfer.NewEngineService(engineServiceConfig(app.emitTransferUpdate))
 	if err := wails.Run(&options.App{
-		Title:     "CrocCoc",
-		Width:     920,
-		Height:    690,
-		MinWidth:  480,
-		MinHeight: 540,
+		Title:       "CrocCoc",
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
+		Width:       920,
+		Height:      690,
+		MinWidth:    480,
+		MinHeight:   540,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
@@ -47,6 +54,9 @@ func main() {
 		},
 		OnStartup: func(ctx context.Context) {
 			app.setRuntimeContext(ctx)
+		},
+		OnDomReady: func(context.Context) {
+			acknowledgeUpdateHealth(app)
 		},
 		OnBeforeClose: func(ctx context.Context) bool {
 			return app.beforeClose(ctx)
@@ -84,12 +94,19 @@ func resolveRelayConfig() (address, password, label string, configErr error) {
 	address = strings.TrimSpace(address)
 	switch {
 	case !addressSet && !passwordSet:
+		stored, found, err := readStoredRelay()
+		if err != nil {
+			return "", "", "", err
+		}
+		if found {
+			return stored.Address, stored.Password, "Relay tùy chỉnh", nil
+		}
 		return defaultPublicRelayAddress, defaultPublicRelayPassword,
 			"Relay công cộng: " + defaultPublicRelayAddress, nil
-	case addressSet && passwordSet && address != "" && strings.TrimSpace(password) != "":
+	case addressSet && passwordSet && validPrivateRelay(address, password):
 		return address, password, "Relay tùy chỉnh", nil
 	default:
-		return "", "", "", errors.New("ENGINE_UNAVAILABLE: cần đặt cả CROCCOC_RELAY_ADDRESS và CROCCOC_RELAY_PASSWORD, hoặc bỏ trống cả hai")
+		return "", "", "", errors.New("ENGINE_UNAVAILABLE: cần đặt địa chỉ relay host:port hợp lệ và mật khẩu, hoặc bỏ trống cả hai")
 	}
 }
 

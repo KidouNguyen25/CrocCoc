@@ -12,6 +12,17 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestPrepareWorkerCommandHidesConsole(t *testing.T) {
+	cmd := exec.Command("cmd.exe")
+	if err := prepareWorkerCommand(cmd); err != nil {
+		t.Fatal(err)
+	}
+	want := uint32(windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW)
+	if cmd.SysProcAttr == nil || !cmd.SysProcAttr.HideWindow || cmd.SysProcAttr.CreationFlags&want != want {
+		t.Fatalf("worker must be hidden and suspended: %+v", cmd.SysProcAttr)
+	}
+}
+
 func TestWorkerJobObjectTerminatesProcessOnClose(t *testing.T) {
 	cmd := exec.Command("cmd.exe", "/c", "ping -n 30 127.0.0.1 >nul")
 	if err := prepareWorkerCommand(cmd); err != nil {

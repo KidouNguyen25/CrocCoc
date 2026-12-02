@@ -18,7 +18,12 @@ func prepareWorkerCommand(cmd *exec.Cmd) error {
 	if cmd == nil {
 		return ErrWorkerUnavailable
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
+	// Keep the worker suspended until the kill-on-close job is attached,
+	// but do not allocate a visible console for the desktop application's helper.
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW,
+	}
 	return nil
 }
 

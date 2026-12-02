@@ -4,6 +4,7 @@ package transfer
 
 import (
 	"errors"
+	"runtime"
 	"testing"
 	"unicode/utf16"
 	"unsafe"
@@ -38,6 +39,15 @@ func TestCopySecretToProtectedClipboardWindows(t *testing.T) {
 	procGetClipboardData := user32DLL.NewProc("GetClipboardData")
 	procGlobalSize := kernel32DLL.NewProc("GlobalSize")
 
+	// Win32 clipboard ownership is thread-specific. A background clipboard
+	// monitor may briefly hold the clipboard after the write succeeds.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if !openClipboardWithRetry(0) {
+		t.Fatal("failed to open clipboard for verification")
+	}
+	defer procCloseClipboard.Call()
+
 	for _, check := range []struct {
 		name string
 		fmt  uintptr
@@ -52,15 +62,6 @@ func TestCopySecretToProtectedClipboardWindows(t *testing.T) {
 			t.Fatalf("clipboard format %s is missing", check.name)
 		}
 	}
-
-	opened, _, _ := procOpenClipboard.Call(0)
-	if opened == 0 {
-		t.Fatal("failed to open clipboard for verification")
-	}
-	defer func() {
-		procEmptyClipboard.Call()
-		procCloseClipboard.Call()
-	}()
 
 	handle, _, _ := procGetClipboardData.Call(cfUnicodeText)
 	if handle == 0 {
@@ -85,6 +86,8 @@ func TestCopySecretToProtectedClipboardWindows(t *testing.T) {
 	}
 	got := string(utf16.Decode(units))
 	if got != secret {
-		t.Fatalf("clipboard text = %q, want %q", got, secret)
+		t.Fatal("clipboard content changed before verification")
 	}
+	// Do not clear unrelated clipboard content if another application won.
+	procEmptyClipboard.Call()
 }

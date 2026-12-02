@@ -9,6 +9,7 @@
 param(
     [switch]$AllowDirty,
     [switch]$SkipTests,
+    [switch]$AllowWebTrustStable,
     [string]$PackageVersion = ""
 )
 $ErrorActionPreference = "Stop"
@@ -49,8 +50,12 @@ $appVersion = $wailsConfig.info.productVersion
 $frontendVersion = (Get-Content -Raw (Join-Path $repoRoot "frontend/package.json") | ConvertFrom-Json).version
 if ($frontendVersion -cne $appVersion) { throw "Frontend and Wails versions differ." }
 $releaseVersion = if ($PackageVersion.Trim()) { $PackageVersion.Trim() } else { "$appVersion-rc.1" }
-if ($releaseVersion -notmatch '^\d+\.\d+\.\d+-(rc|mvp|beta)\.[1-9]\d*$') { throw "Unsigned builds must use a prerelease version." }
-if (($releaseVersion -split '-', 2)[0] -ne $appVersion) { throw "Release version differs from wails.json." }
+$isStableRelease = $releaseVersion -ceq $appVersion
+$isPrerelease = $releaseVersion -match '^\d+\.\d+\.\d+-(rc|mvp|beta)\.[1-9]\d*$'
+if (-not $isPrerelease -and -not ($isStableRelease -and $AllowWebTrustStable)) {
+    throw "Stable unsigned builds require -AllowWebTrustStable and the signed Vercel release manifest gate."
+}
+if (-not $isStableRelease -and ($releaseVersion -split '-', 2)[0] -ne $appVersion) { throw "Release version differs from wails.json." }
 
 # 2. Frontend.
 Invoke-Native npm @("--prefix", "frontend", "ci")
@@ -79,7 +84,8 @@ if (-not $SkipTests) {
 $iconDir = Join-Path $repoRoot "build"
 New-Item -ItemType Directory -Path $iconDir -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $repoRoot "branding/croccoc-mark.png") -Destination (Join-Path $iconDir "appicon.png") -Force
-Invoke-Native wails @("build", "-platform", "windows/amd64", "-clean")
+ $ldflags = "-X main.releaseTrustBuildVersion=$releaseVersion"
+Invoke-Native wails @("build", "-platform", "windows/amd64", "-clean", "-ldflags", $ldflags)
 $exe = Join-Path $repoRoot "build\bin\CrocCoc.exe"
 if (-not (Test-Path -LiteralPath $exe)) { throw "Không thấy build\bin\CrocCoc.exe sau khi build." }
 $peVersion = (Get-Item -LiteralPath $exe).VersionInfo
@@ -134,6 +140,7 @@ if (-not $crocVersion -or -not $upstreamCommit) { throw "Không đọc được 
     package        = $packageName
     appVersion     = $appVersion
     releaseVersion = $releaseVersion
+    releaseTrust   = "ed25519-web-manifest"
     gitSha         = $gitSha
     sourceDirty    = [bool]$dirty
     qualityGatesSkipped = [bool]$SkipTests

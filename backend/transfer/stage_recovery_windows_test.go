@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -174,6 +175,82 @@ func TestRecoveryDoesNotRemoveStageWithLiveLease(t *testing.T) {
 	}
 	if err := recoverOwnedReceiveStagesAt(journalDir); err != nil {
 		t.Fatalf("stale stage recovery failed: %v", err)
+	}
+}
+
+func TestRecoveryRetainsOnlyMatchingLiveResumeStage(t *testing.T) {
+	id := "00112233445566778899aabbccddeeff"
+	journalPath := filepath.Join(t.TempDir(), id+".json")
+	ownership := StageOwnership{
+		TransferID: id, Status: "prepared",
+		DestinationPath: filepath.Join(t.TempDir(), "destination"),
+		Payload:         DirectoryIdentity{VolumeSerial: 7, FileIndex: 3},
+	}
+	checkpoint := ResumeCheckpoint{TransferID: id, ExpiresAt: nowUTC().Add(time.Minute)}
+	data := ResumeSessionData{
+		Role: ResumeRoleReceive, DestinationPath: ownership.DestinationPath,
+		StageJournalPath: journalPath,
+	}
+	load := func(string) (ResumeCheckpoint, ResumeSessionData, error) {
+		return checkpoint, data, nil
+	}
+	if !shouldRetainResumeStageWith(ownership, journalPath, load) {
+		t.Fatal("matching live resume record was not retained")
+	}
+
+	tests := []struct {
+		name       string
+		checkpoint ResumeCheckpoint
+		data       ResumeSessionData
+	}{
+		{"wrong transfer", func() ResumeCheckpoint { c := checkpoint; c.TransferID = strings.Repeat("f", 32); return c }(), data},
+		{"expired", func() ResumeCheckpoint { c := checkpoint; c.ExpiresAt = nowUTC().Add(-time.Second); return c }(), data},
+		{"sender role", checkpoint, func() ResumeSessionData { d := data; d.Role = ResumeRoleSend; return d }()},
+		{"different destination", checkpoint, func() ResumeSessionData { d := data; d.DestinationPath = filepath.Join(t.TempDir(), "other"); return d }()},
+		{"different journal", checkpoint, func() ResumeSessionData {
+			d := data
+			d.StageJournalPath = filepath.Join(t.TempDir(), "other.json")
+			return d
+		}()},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			testLoad := func(string) (ResumeCheckpoint, ResumeSessionData, error) {
+				return test.checkpoint, test.data, nil
+			}
+			if shouldRetainResumeStageWith(ownership, journalPath, testLoad) {
+				t.Fatal("mismatched resume record retained the stage")
+			}
+		})
+	}
+	if shouldRetainResumeStageWith(ownership, journalPath, func(string) (ResumeCheckpoint, ResumeSessionData, error) {
+		return ResumeCheckpoint{}, ResumeSessionData{}, ErrResumeCheckpoint
+	}) {
+		t.Fatal("unreadable resume record retained the stage")
+	}
+}
+
+func TestStageOwnershipRejectsInvalidTransferID(t *testing.T) {
+	stageID := strings.Repeat("a", 32)
+	ownership := StageOwnership{
+		StageName: stagePrefix + stageID, MarkerNonce: strings.Repeat("b", 32),
+		DestinationPath: filepath.Join(t.TempDir(), "destination"),
+		Destination:     DirectoryIdentity{VolumeSerial: 7, FileIndex: 1},
+		Stage:           DirectoryIdentity{VolumeSerial: 7, FileIndex: 2},
+		Payload:         DirectoryIdentity{VolumeSerial: 7, FileIndex: 3},
+		Status:          "prepared",
+	}
+	journalPath := filepath.Join(t.TempDir(), stageID+".json")
+	if !validStageOwnership(ownership, journalPath) {
+		t.Fatal("legacy stage without a transfer ID should remain recoverable")
+	}
+	ownership.TransferID = "not-an-id"
+	if validStageOwnership(ownership, journalPath) {
+		t.Fatal("invalid transfer ID was accepted")
+	}
+	ownership.TransferID = "00112233445566778899aabbccddeeff"
+	if !validStageOwnership(ownership, journalPath) {
+		t.Fatal("valid transfer ID was rejected")
 	}
 }
 

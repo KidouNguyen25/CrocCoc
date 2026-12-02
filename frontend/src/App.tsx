@@ -1,26 +1,32 @@
+import { scheduleUpdateChecks, readUpdatePreference, saveUpdatePreference, UPDATE_CHECK_SETTING, UPDATE_DOWNLOAD_SETTING } from './utils/updateSchedule.ts'
+import { checkLatestRelease } from './utils/releaseCheck.ts'
+import { describeTransferError } from './utils/transferErrors.ts'
 import { useEffect, useState, useRef, useMemo } from 'react'
 import { getDesktopClient, resolveRuntimeMode } from './adapters/wailsTransfer.ts'
 import { createMockTransferClient } from './mockTransfer.ts'
 import {
+  acceptTransferUpdate,
   canToggleMockMode,
-  createTransferSessionTracker,
   isRunning,
-  syncTransferSnapshot,
   MAX_SNAPSHOT_RETRIES,
   SNAPSHOT_POLL_INTERVAL_MS,
   SNAPSHOT_LOST_TRACKING_MESSAGE,
 } from './transfer.ts'
-import type { CrocInfo, TransferClient, TransferUpdate } from './transfer.ts'
+import type { CrocInfo, ResumeSessionSummary, TransferClient, TransferUpdate } from './transfer.ts'
 import { Header } from './components/Header.tsx'
 import { SidebarRail } from './components/ModeSwitcher.tsx'
 import type { AppRoute } from './components/ModeSwitcher.tsx'
 import { SendPanel } from './components/SendPanel.tsx'
+import { LANDiscovery } from './components/LANDiscovery.tsx'
+import { RelaySettings } from './components/RelaySettings.tsx'
+import { ReleaseTrustPanel, useReleaseTrust } from './components/ReleaseTrust.tsx'
 import { ReceivePanel } from './components/ReceivePanel.tsx'
 import { STATE_LABELS } from './utils/formatters.ts'
 import packageInfo from '../package.json'
 
 const RELEASES_URL = 'https://github.com/KidouNguyen25/CrocCoc/releases'
 const PROJECT_URL = 'https://github.com/KidouNguyen25/CrocCoc'
+const VERIFY_URL = 'https://croccoc.vercel.app/verify'
 
 type SnapshotProbeResult = { lost: boolean; backendMissing: boolean }
 
@@ -35,98 +41,203 @@ export interface SessionHistoryItem {
   statusText: string
 }
 
+type SessionMeta = Pick<SessionHistoryItem, 'direction' | 'label' | 'mock'> & { destination: string }
+
 export function App() {
   const [route, setRoute] = useState<AppRoute>('gui')
   const [hasDesktopRuntime, setHasDesktopRuntime] = useState(false)
   const [isDesktop, setIsDesktop] = useState(false)
   const [useMock, setUseMock] = useState(false)
   const [runtimeReady, setRuntimeReady] = useState(false)
+  const releaseTrust = useReleaseTrust(runtimeReady && isDesktop && !useMock)
   const [receiveDirectory, setReceiveDirectory] = useState('')
   const [sessionDirectory, setSessionDirectory] = useState('')
   const [decisionPending, setDecisionPending] = useState(false)
   const [decisionError, setDecisionError] = useState('')
   const decisionInFlight = useRef(false)
-  const startInFlight = useRef(false)
-  const sessionEpoch = useRef(0)
+  const pendingStartsRef = useRef(0)
+  const selectedTransferIDRef = useRef<string | undefined>(undefined)
+  const transferUpdatesRef = useRef(new Map<string, TransferUpdate>())
+  const sessionMetaRef = useRef(new Map<string, SessionMeta>())
+  const snapshotFailuresRef = useRef(new Map<string, number>())
   const [crocInfo, setCrocInfo] = useState<CrocInfo>()
   const [hostTitle, setHostTitle] = useState('Đang khởi tạo...')
   const [update, setUpdate] = useState<TransferUpdate>()
+  const [transferUpdates, setTransferUpdates] = useState<Record<string, TransferUpdate>>({})
+  const [selectedTransferID, setSelectedTransferID] = useState<string>()
   const [connectionCode, setConnectionCode] = useState('')
   const [pending, setPending] = useState(false)
   const [trackingLost, setTrackingLost] = useState(false)
   const [backendMissing, setBackendMissing] = useState(false)
   const [trackingError, setTrackingError] = useState('')
   const [forceResetAvailable, setForceResetAvailable] = useState(false)
-  const [pollRecoveryToken, setPollRecoveryToken] = useState(0)
   const [appError, setAppError] = useState('')
   const [sessions, setSessions] = useState<SessionHistoryItem[]>([])
+  const [resumeSessions, setResumeSessions] = useState<ResumeSessionSummary[]>([])
+  const [resumeLoading, setResumeLoading] = useState(false)
+  const [resumeError, setResumeError] = useState('')
+  const [resumingTransferID, setResumingTransferID] = useState('')
   const [diagnosticsMessage, setDiagnosticsMessage] = useState('')
+  const [releaseMessage, setReleaseMessage] = useState('')
+  const [checkingRelease, setCheckingRelease] = useState(false)
+  const [releaseAvailable, setReleaseAvailable] = useState(false)
+  const releaseCheckInFlight = useRef(false)
+  const [notifyTransfers, setNotifyTransfers] = useState(() => readUpdatePreference(window.localStorage, 'croccoc.transferNotifications.v1'))
+  const [notificationStatus, setNotificationStatus] = useState('')
+  const [autoCheck, setAutoCheck] = useState(() => readUpdatePreference(window.localStorage, UPDATE_CHECK_SETTING))
+  const [autoDownload, setAutoDownload] = useState(() => readUpdatePreference(window.localStorage, UPDATE_DOWNLOAD_SETTING))
+  const [releaseVersion, setReleaseVersion] = useState('')
+  const [releaseCheckEpoch, setReleaseCheckEpoch] = useState(0)
+  const [dismissedVersion, setDismissedVersion] = useState('')
+  const [updatePreparation, setUpdatePreparation] = useState('')
+  const [installableVersion, setInstallableVersion] = useState('')
+  const [installingUpdate, setInstallingUpdate] = useState(false)
+  const attemptedUpdate = useRef('')
+  const preparingUpdate = useRef(false)
+
+  async function checkForUpdate(automatic = false) {
+    if (releaseCheckInFlight.current) return
+    releaseCheckInFlight.current = true
+    setCheckingRelease(true)
+    if (!automatic) setReleaseMessage('Đang kiểm tra phiên bản ổn định trên GitHub...')
+    try {
+      const result = await checkLatestRelease(packageInfo.version)
+      if (result.state === 'available') {
+        setReleaseAvailable(true)
+        setReleaseVersion(result.version)
+        setReleaseCheckEpoch(epoch => epoch + 1)
+        setReleaseMessage(`Đã có CrocCoc v${result.version}. Xem bản phát hành chính thức để tải xuống.`)
+      } else if (result.state === 'current') {
+        setReleaseAvailable(false)
+        setReleaseVersion('')
+        setReleaseMessage(`Bạn đang dùng phiên bản mới nhất hoặc mới hơn bản ổn định v${result.version}.`)
+      } else {
+        setReleaseAvailable(false)
+        setReleaseVersion('')
+        setReleaseMessage('Chưa tìm thấy bản phát hành ổn định. Bạn có thể xem các bản thử nghiệm trên GitHub.')
+      }
+    } catch {
+      if (!automatic) setReleaseMessage('Chưa thể kiểm tra cập nhật. Hãy kiểm tra kết nối mạng và thử lại.')
+    } finally {
+      releaseCheckInFlight.current = false
+      setCheckingRelease(false)
+    }
+  }
 
   // Persistent mock client instance for browser preview
   const mockClient = useMemo(() => createMockTransferClient(), [])
   const clientRef = useRef<TransferClient>(mockClient)
-  const trackerRef = useRef(createTransferSessionTracker())
-  const sessionRef = useRef<Pick<SessionHistoryItem, 'direction' | 'label'> & { mock: boolean }>(null)
+  const snapshotInFlightRef = useRef(new Map<string, Promise<SnapshotProbeResult>>())
+  useEffect(() => {
+    if (!runtimeReady || !isDesktop || useMock) return
+    const setEnabled = clientRef.current.setNotificationsEnabled
+    if (!setEnabled) return
+    let active = true
+    void setEnabled(notifyTransfers).then(supported => {
+      if (active) setNotificationStatus(supported ? '' : 'Thông báo hệ điều hành chưa được hỗ trợ.')
+    }).catch(() => {
+      if (active) setNotificationStatus('Không thể cập nhật cài đặt thông báo.')
+    })
+    return () => { active = false }
+  }, [runtimeReady, isDesktop, useMock, notifyTransfers])
   const mainRef = useRef<HTMLElement>(null)
   const previousRoute = useRef(route)
-  const snapshotInFlightRef = useRef<{ transferID: string; promise: Promise<SnapshotProbeResult> } | null>(null)
 
-  const recordSession = (
-    transferID: string,
-    state: string,
-    code = '',
-  ) => {
-    const session = sessionRef.current
-    if (!session) return
-    const { direction, label, mock } = session
-    const sampleCode = mock ? code : ''
+  const recordSession = (transferID: string, state: string, code = '') => {
+    const meta = sessionMetaRef.current.get(transferID)
+    if (!meta) return
+    const sampleCode = meta.mock ? code : ''
     const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
-    setSessions((prev) => {
-      const existingIdx = prev.findIndex((s) => s.id === transferID && s.mock === mock)
+    setSessions(prev => {
+      const existingIdx = prev.findIndex(session => session.id === transferID && session.mock === meta.mock)
       const statusText = STATE_LABELS[state as keyof typeof STATE_LABELS] || state
       if (existingIdx >= 0) {
         const copy = [...prev]
-        copy[existingIdx] = {
-          ...copy[existingIdx],
-          code: sampleCode || copy[existingIdx].code,
-          status: state,
-          statusText,
-        }
+        copy[existingIdx] = { ...copy[existingIdx], code: sampleCode || copy[existingIdx].code, status: state, statusText }
         return copy
       }
-      return [
-        {
-          id: transferID,
-          direction,
-          mock,
-          label,
-          code: sampleCode,
-          timestamp: timeStr,
-          status: state,
-          statusText,
-        },
-        ...prev,
-      ]
+      return [{
+        id: transferID, direction: meta.direction, mock: meta.mock, label: meta.label,
+        code: sampleCode, timestamp: timeStr, status: state, statusText,
+      }, ...prev].slice(0, 32)
     })
   }
 
+  async function refreshResumeSessions() {
+    const listResumeSessions = clientRef.current.listResumeSessions
+    if (!isDesktop || useMock || !listResumeSessions) {
+      setResumeSessions([])
+      setResumeError('')
+      return
+    }
+    setResumeLoading(true)
+    try {
+      const available = await listResumeSessions()
+      setResumeSessions(Array.isArray(available) ? available : [])
+      setResumeError('')
+    } catch {
+      setResumeError('Không thể đọc danh sách phiên có thể tiếp tục.')
+    } finally {
+      setResumeLoading(false)
+    }
+  }
+
   const applyTrackedUpdate = (next: TransferUpdate | undefined) => {
-    if (!next) return
-    setUpdate(next)
+    if (!next?.transferID) return
+    const current = transferUpdatesRef.current.get(next.transferID)
+    const accepted = acceptTransferUpdate(current, next)
+    if (accepted === current) return
+    transferUpdatesRef.current.set(next.transferID, accepted)
+    const terminalIDs = [...transferUpdatesRef.current.values()]
+      .filter(item => !isRunning(item.state))
+      .map(item => item.transferID)
+    while (terminalIDs.length > 32) {
+      const oldest = terminalIDs.shift()!
+      if (oldest === selectedTransferIDRef.current) continue
+      transferUpdatesRef.current.delete(oldest)
+      snapshotFailuresRef.current.delete(oldest)
+      sessionMetaRef.current.delete(oldest)
+    }
+    setTransferUpdates(Object.fromEntries(transferUpdatesRef.current.entries()))
+
+    const selected = selectedTransferIDRef.current
+    if (!selected) {
+      selectedTransferIDRef.current = next.transferID
+      setSelectedTransferID(next.transferID)
+      setUpdate(accepted)
+    } else if (selected === next.transferID) {
+      setUpdate(accepted)
+      setTrackingLost(false)
+      setBackendMissing(false)
+      setTrackingError('')
+      setForceResetAvailable(false)
+      setAppError(previous => previous === SNAPSHOT_LOST_TRACKING_MESSAGE ? '' : previous)
+      if (accepted.connectionCode) setConnectionCode(accepted.connectionCode)
+      else if (accepted.state !== 'WAITING_FOR_PEER' && accepted.state !== 'PREPARING') setConnectionCode('')
+    }
+
+    recordSession(next.transferID, accepted.state, accepted.connectionCode)
+    if (accepted.state === 'COMPLETED' || accepted.state === 'FAILED' || accepted.state === 'CANCELLED') {
+      const list = clientRef.current.listResumeSessions
+      if (list) void list().then(items => setResumeSessions(Array.isArray(items) ? items : [])).catch(() => {})
+    }
+  }
+
+  const selectTransfer = (transferID: string) => {
+    const selected = transferUpdatesRef.current.get(transferID)
+    if (!selected) return
+    selectedTransferIDRef.current = transferID
+    setSelectedTransferID(transferID)
+    setUpdate(selected)
+    setConnectionCode(selected.connectionCode || '')
+    setSessionDirectory(sessionMetaRef.current.get(transferID)?.destination || '')
     setTrackingLost(false)
     setBackendMissing(false)
     setTrackingError('')
     setForceResetAvailable(false)
-    setAppError((prev) => (prev === SNAPSHOT_LOST_TRACKING_MESSAGE ? '' : prev))
-    if (next.connectionCode) {
-      setConnectionCode(next.connectionCode)
-    } else if (next.state !== 'WAITING_FOR_PEER' && next.state !== 'PREPARING') {
-      setConnectionCode('')
-    }
-
-    if (next.transferID) {
-      recordSession(next.transferID, next.state, next.connectionCode)
-    }
+    setDecisionError('')
+    const meta = sessionMetaRef.current.get(transferID)
+    if (meta) window.location.hash = meta.direction === 'send' ? 'gui' : 'nhan'
   }
 
   // Identify runtime environment and active client
@@ -155,7 +266,7 @@ export function App() {
           setCrocInfo(info)
           setRuntimeReady(info.available)
           if (!info.available) {
-            setHostTitle(info.message ? `Ứng dụng desktop · ${info.message}` : 'Ứng dụng desktop · Chưa phát hiện Croc')
+            setHostTitle(info.message ? `Ứng dụng desktop · ${describeTransferError(info.message, 'Chưa phát hiện Croc')}` : 'Ứng dụng desktop · Chưa phát hiện Croc')
           } else if (info.relayLabel) {
             setHostTitle(`Ứng dụng desktop (Wails IPC) · ${info.relayLabel}`)
           }
@@ -181,13 +292,7 @@ export function App() {
 
     // Subscribe to transfer events
     const unsubscribe = clientRef.current.subscribe((event) => {
-      if (disposed) return
-      const trackingWasLost = trackerRef.current.snapshotFailures() >= MAX_SNAPSHOT_RETRIES
-      const accepted = trackerRef.current.onEvent(event)
-      if (accepted && trackingWasLost) {
-        setPollRecoveryToken((token) => token + 1)
-      }
-      applyTrackedUpdate(accepted)
+      if (!disposed) applyTrackedUpdate(event)
     })
 
     return () => {
@@ -196,11 +301,70 @@ export function App() {
     }
   }, [useMock, mockClient])
 
+  useEffect(() => {
+    if (runtimeReady && isDesktop && !useMock) void refreshResumeSessions()
+  }, [runtimeReady, isDesktop, useMock])
+
   const state = update?.state ?? 'IDLE'
-  const transferBusy = !canToggleMockMode(pending, state)
-  const busy = !runtimeReady || transferBusy
-  const activeRoute = sessionRef.current?.direction === 'receive' ? 'nhan' : 'gui'
-  const blockedRoute = transferBusy ? (activeRoute === 'gui' ? 'nhan' : 'gui') : undefined
+  const anyTransferRunning = Object.values(transferUpdates).some(item => isRunning(item.state))
+  const transferBusy = !canToggleMockMode(pending, anyTransferRunning ? 'TRANSFERRING' : 'IDLE')
+  const busy = !runtimeReady || pending || installingUpdate
+
+  useEffect(() => {
+    if (!runtimeReady || !isDesktop || useMock || !autoCheck) return
+    return scheduleUpdateChecks(() => checkForUpdate(true))
+  }, [runtimeReady, isDesktop, useMock, autoCheck])
+
+  async function prepareRelease(version: string) {
+    if (!version || busy || transferBusy || preparingUpdate.current) return
+    const prepare = clientRef.current.prepareUpdate
+    if (!prepare) {
+      setUpdatePreparation('Bộ tải bản cập nhật chưa khả dụng.')
+      return
+    }
+    preparingUpdate.current = true
+    setUpdatePreparation('Đang tải và xác minh bản cập nhật…')
+    try {
+      const result = await prepare(version)
+      if (result.state === 'ready' && result.version === version) {
+        setInstallableVersion(result.canInstall ? version : '')
+        setUpdatePreparation(result.canInstall
+          ? 'Bản cập nhật đã sẵn sàng. Ứng dụng sẽ khởi động lại sau khi cài.'
+          : 'Gói đã xác minh. Tự cài đặt đang chờ nghiệm thu Windows.')
+      } else if (result.state === 'unconfigured') {
+        setUpdatePreparation('Chưa cấu hình khóa ký phát hành. Chỉ thông báo bản mới; không tự tải hoặc chạy gói chưa xác minh.')
+      } else {
+        attemptedUpdate.current = ''
+        setUpdatePreparation('Chưa thể chuẩn bị cập nhật khi phiên truyền còn hoạt động.')
+      }
+    } catch {
+      setUpdatePreparation('Không thể tải hoặc xác minh bản cập nhật. Có thể thử lại trong phần thông tin phiên bản.')
+    } finally {
+      preparingUpdate.current = false
+    }
+  }
+
+  async function installPreparedUpdate() {
+    if (busy || transferBusy || installingUpdate || installableVersion !== releaseVersion || !clientRef.current.applyUpdate) return
+    if (!window.confirm('Cập nhật CrocCoc và khởi động lại?')) return
+    setInstallingUpdate(true)
+    try {
+      await clientRef.current.applyUpdate(releaseVersion)
+    } catch {
+      setInstallingUpdate(false)
+      setUpdatePreparation('Không thể bắt đầu cập nhật. Phiên bản hiện tại vẫn được giữ.')
+    }
+  }
+
+  useEffect(() => {
+    const attemptKey = releaseVersion + ':' + releaseCheckEpoch
+    if (!isDesktop || useMock || busy || transferBusy || !autoDownload || !releaseAvailable || !releaseVersion ||
+      attemptedUpdate.current === attemptKey || preparingUpdate.current) return
+    attemptedUpdate.current = attemptKey
+    void prepareRelease(releaseVersion)
+  }, [isDesktop, useMock, busy, transferBusy, autoDownload, releaseAvailable, releaseVersion, releaseCheckEpoch])
+  const activeRoute = sessionMetaRef.current.get(selectedTransferID || '')?.direction === 'receive' ? 'nhan' : 'gui'
+  const blockedRoute = undefined
   const activeTransferID = update?.transferID
   const activeRunning = Boolean(activeTransferID && isRunning(state))
   const displayedError = trackingError || appError
@@ -209,11 +373,6 @@ export function App() {
     const handleHash = () => {
       const hash = window.location.hash.slice(1)
       const nextRoute = hash === 'nhan' || hash === 'phien' || hash === 'engine' ? hash : 'gui'
-      if (nextRoute === blockedRoute) {
-        window.history.replaceState(null, '', '#' + activeRoute)
-        setRoute(activeRoute)
-        return
-      }
       setRoute(nextRoute)
     }
     handleHash()
@@ -228,7 +387,7 @@ export function App() {
     if (previousRoute.current !== route) {
       previousRoute.current = route
       heading.focus({ preventScroll: true })
-      window.scrollTo(0, 0)
+      mainRef.current?.scrollTo({ top: 0, behavior: 'auto' })
     }
   }, [route])
 
@@ -236,102 +395,113 @@ export function App() {
     if (nextRoute !== blockedRoute) window.location.hash = nextRoute
   }
 
+  const handleResumeTransfer = async (resumeSession: ResumeSessionSummary) => {
+    if (!clientRef.current.resumeTransfer) {
+      setAppError('Engine hiện tại chưa hỗ trợ khôi phục phiên đã lưu.')
+      return
+    }
+    setResumingTransferID(resumeSession.transferID)
+    const previous = transferUpdatesRef.current.get(resumeSession.transferID)
+    transferUpdatesRef.current.delete(resumeSession.transferID)
+    snapshotFailuresRef.current.delete(resumeSession.transferID)
+    setTransferUpdates(Object.fromEntries(transferUpdatesRef.current.entries()))
+    try {
+      await beginTransfer(
+        () => clientRef.current.resumeTransfer!(resumeSession.transferID),
+        'Không thể khôi phục phiên truyền đã lưu.',
+        resumeSession.role,
+        resumeSession.role === 'send'
+          ? `Tiếp tục gửi ${resumeSession.fileCount} mục`
+          : `Tiếp tục nhận ${resumeSession.fileCount} mục`,
+        '',
+      )
+      changeRoute(resumeSession.role === 'send' ? 'gui' : 'nhan')
+    } catch {
+      if (previous && !transferUpdatesRef.current.has(resumeSession.transferID)) {
+        transferUpdatesRef.current.set(resumeSession.transferID, previous)
+        setTransferUpdates(Object.fromEntries(transferUpdatesRef.current.entries()))
+      }
+      // beginTransfer already presents the native error without exposing secrets.
+    } finally {
+      setResumingTransferID('')
+      await refreshResumeSessions()
+    }
+  }
+
   const probeSnapshot = (
     transferID: string,
     allowWhenLost = false,
   ): Promise<SnapshotProbeResult> => {
     const noChange: SnapshotProbeResult = { lost: false, backendMissing: false }
-    const inFlight = snapshotInFlightRef.current
-    if (inFlight) {
-      return inFlight.transferID === transferID ? inFlight.promise : Promise.resolve(noChange)
-    }
-    if (!clientRef.current.getTransferSnapshot) return Promise.resolve(noChange)
-    const epoch = sessionEpoch.current
-    const wasLost = trackerRef.current.snapshotFailures() >= MAX_SNAPSHOT_RETRIES
-    if (wasLost && !allowWhenLost) return Promise.resolve(noChange)
+    const inFlight = snapshotInFlightRef.current.get(transferID)
+    if (inFlight) return inFlight
+    const getSnapshot = clientRef.current.getTransferSnapshot
+    if (!getSnapshot) return Promise.resolve(noChange)
+    const before = transferUpdatesRef.current.get(transferID)
+    if (!before || !isRunning(before.state)) return Promise.resolve(noChange)
+    const previousFailures = snapshotFailuresRef.current.get(transferID) || 0
+    if (previousFailures >= MAX_SNAPSHOT_RETRIES && !allowWhenLost) return Promise.resolve(noChange)
 
     const promise = (async (): Promise<SnapshotProbeResult> => {
-      const result = await syncTransferSnapshot(
-        trackerRef.current,
-        clientRef.current,
-        transferID,
-        MAX_SNAPSHOT_RETRIES,
-      )
-      if (epoch !== sessionEpoch.current || trackerRef.current.current()?.transferID !== transferID) return noChange
-      if (result.backendMissing) {
-        setTrackingLost(true)
-        setBackendMissing(true)
-        setForceResetAvailable(true)
-        setTrackingError(
-          'Backend không còn lưu phiên này; chưa xác định truyền thành công hay thất bại. Hãy kiểm tra thư mục gửi/nhận trước khi đặt lại giao diện.',
-        )
-        return { lost: true, backendMissing: true }
-      }
-      if (result.trackingLost) {
-        setTrackingLost(true)
-        setBackendMissing(false)
-        setTrackingError(SNAPSHOT_LOST_TRACKING_MESSAGE)
-        return { lost: true, backendMissing: false }
-      }
-      if (result.update && result.failureCount === 0) {
-        applyTrackedUpdate(result.update)
-        if (wasLost && isRunning(result.update.state)) {
-          setPollRecoveryToken((token) => token + 1)
+      let snapshot: TransferUpdate | null
+      try {
+        snapshot = await getSnapshot(transferID)
+      } catch {
+        const failures = previousFailures + 1
+        snapshotFailuresRef.current.set(transferID, failures)
+        if (failures >= MAX_SNAPSHOT_RETRIES && selectedTransferIDRef.current === transferID) {
+          setTrackingLost(true)
+          setBackendMissing(false)
+          setTrackingError(SNAPSHOT_LOST_TRACKING_MESSAGE)
+          return { lost: true, backendMissing: false }
         }
+        return noChange
       }
+
+      const latest = transferUpdatesRef.current.get(transferID)
+      if (snapshot === null) {
+        // A newer event received while the snapshot call was in flight wins.
+        if (latest && latest !== before && (!isRunning(latest.state) || (latest.revision ?? 0) > (before.revision ?? 0))) {
+          return noChange
+        }
+        if (latest && isRunning(latest.state) && selectedTransferIDRef.current === transferID) {
+          setTrackingLost(true)
+          setBackendMissing(true)
+          setForceResetAvailable(true)
+          setTrackingError('Backend không còn lưu phiên này; chưa xác định truyền thành công hay thất bại. Hãy kiểm tra thư mục gửi/nhận trước khi đặt lại giao diện.')
+          return { lost: true, backendMissing: true }
+        }
+        return noChange
+      }
+
+      snapshotFailuresRef.current.delete(transferID)
+      applyTrackedUpdate(snapshot)
       return noChange
     })()
-    snapshotInFlightRef.current = { transferID, promise }
-    void promise.then(
-      () => {
-        if (snapshotInFlightRef.current?.promise === promise) snapshotInFlightRef.current = null
-      },
-      () => {
-        if (snapshotInFlightRef.current?.promise === promise) snapshotInFlightRef.current = null
-      },
-    )
+    snapshotInFlightRef.current.set(transferID, promise)
+    void promise.finally(() => {
+      if (snapshotInFlightRef.current.get(transferID) === promise) snapshotInFlightRef.current.delete(transferID)
+    })
     return promise
   }
 
   useEffect(() => {
-    if (!activeTransferID || !activeRunning || !clientRef.current.getTransferSnapshot) {
-      return
-    }
-    let cancelled = false
-    let timer: ReturnType<typeof setInterval> | undefined
-
-    const runSync = async (allowWhenLost = false) => {
-      if (cancelled) return
-      const { lost } = await probeSnapshot(activeTransferID, allowWhenLost)
-      if (!cancelled && lost && timer !== undefined) {
-        clearInterval(timer)
-        timer = undefined
-      }
-    }
-
+    const activeIDs = Object.values(transferUpdates).filter(item => isRunning(item.state)).map(item => item.transferID)
+    if (activeIDs.length === 0 || !clientRef.current.getTransferSnapshot) return
+    const poll = () => activeIDs.forEach(id => { void probeSnapshot(id, false) })
     const handleFocusOrVisible = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-        return
-      }
-      void runSync(true)
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      activeIDs.forEach(id => { void probeSnapshot(id, true) })
     }
-
-    timer = setInterval(() => {
-      void runSync(false)
-    }, SNAPSHOT_POLL_INTERVAL_MS)
-
+    const timer = setInterval(poll, SNAPSHOT_POLL_INTERVAL_MS)
     window.addEventListener('focus', handleFocusOrVisible)
     document.addEventListener('visibilitychange', handleFocusOrVisible)
-
     return () => {
-      cancelled = true
-      if (timer !== undefined) {
-        clearInterval(timer)
-      }
+      clearInterval(timer)
       window.removeEventListener('focus', handleFocusOrVisible)
       document.removeEventListener('visibilitychange', handleFocusOrVisible)
     }
-  }, [activeTransferID, activeRunning, pollRecoveryToken])
+  }, [transferUpdates])
 
   const beginTransfer = async (
     request: () => Promise<string>,
@@ -340,35 +510,40 @@ export function App() {
     label: string,
     destination = '',
   ) => {
-    if (!runtimeReady || transferBusy || startInFlight.current) throw new Error('Chưa sẵn sàng bắt đầu phiên truyền.')
-    startInFlight.current = true
-    sessionEpoch.current++
-    setSessionDirectory(destination)
-    setDecisionError('')
-    sessionRef.current = { direction, label, mock: !isDesktop }
-    trackerRef.current.beginStart()
-    snapshotInFlightRef.current = null
+    if (!runtimeReady || installingUpdate || pendingStartsRef.current >= 4) {
+      throw new Error('Chưa sẵn sàng bắt đầu phiên truyền hoặc đã đạt giới hạn chuẩn bị.')
+    }
+    pendingStartsRef.current++
     setPending(true)
+    setDecisionError('')
     setTrackingLost(false)
     setBackendMissing(false)
     setTrackingError('')
     setForceResetAvailable(false)
     setAppError('')
-    setConnectionCode('')
-    setUpdate(undefined)
     try {
       const transferID = await request()
-      const { update: started } = trackerRef.current.resolveStart(transferID)
-      if (started) applyTrackedUpdate(started)
-      else recordSession(transferID, 'PREPARING')
+      const meta: SessionMeta = { direction, label, mock: !isDesktop, destination }
+      sessionMetaRef.current.set(transferID, meta)
+      let started = transferUpdatesRef.current.get(transferID)
+      if (!started) {
+        started = { transferID, state: 'PREPARING' }
+        transferUpdatesRef.current.set(transferID, started)
+        setTransferUpdates(Object.fromEntries(transferUpdatesRef.current.entries()))
+      }
+      selectedTransferIDRef.current = transferID
+      setSelectedTransferID(transferID)
+      setUpdate(started)
+      setSessionDirectory(destination)
+      setConnectionCode(started.connectionCode || '')
+      recordSession(transferID, started.state, started.connectionCode)
       void probeSnapshot(transferID, false)
     } catch (err) {
-      trackerRef.current.failStart()
-      setAppError(err instanceof Error ? err.message : fallbackError)
+      setAppError(describeTransferError(err, fallbackError))
       throw err
     } finally {
-      startInFlight.current = false
-      setPending(false)
+      pendingStartsRef.current = Math.max(0, pendingStartsRef.current - 1)
+      setPending(pendingStartsRef.current > 0)
     }
   }
 
@@ -403,23 +578,30 @@ export function App() {
     await clientRef.current.copySendCode(update.transferID)
   }
 
-  const handleCancel = async () => {
-    if (!update?.transferID || update.state === 'FINALIZING' || update.state === 'CANCELLING') return
-    const id = update.transferID
-    let issue = ''
-    try {
-      const accepted = await clientRef.current.cancelTransfer(id)
-      if (!accepted) issue = 'Backend không chấp nhận yêu cầu hủy phiên.'
-    } catch (err) {
-      issue = err instanceof Error ? err.message : 'Không thể hủy phiên.'
+  const handleShareSendCode = async (channel: 'email' | 'zalo' | 'messenger') => {
+    if (!update?.transferID || !clientRef.current.shareSendCode) {
+      throw new Error('COPY_UNSAFE: không thể chia sẻ mã an toàn trên thiết bị này.')
     }
-    if (trackerRef.current.current()?.transferID !== id) return
-    await probeSnapshot(id, true)
-    const current = trackerRef.current.current()
-    if (issue && current?.transferID === id && isRunning(current.state)) setAppError(issue)
+    await clientRef.current.shareSendCode(update.transferID, channel)
   }
 
-  const handleDecideReceive = async (accept: boolean) => {
+  const handleCancel = async (transferID = update?.transferID) => {
+    if (!transferID) return
+    const before = transferUpdatesRef.current.get(transferID)
+    if (!before || before.state === 'FINALIZING' || before.state === 'CANCELLING') return
+    let issue = ''
+    try {
+      const accepted = await clientRef.current.cancelTransfer(transferID)
+      if (!accepted) issue = 'Backend không chấp nhận yêu cầu hủy phiên.'
+    } catch (err) {
+      issue = describeTransferError(err, 'Không thể hủy phiên.')
+    }
+    await probeSnapshot(transferID, true)
+    const current = transferUpdatesRef.current.get(transferID)
+    if (issue && current && isRunning(current.state) && selectedTransferIDRef.current === transferID) setAppError(issue)
+  }
+
+  const handleDecideReceive = async (accept: boolean, paths?: string[]) => {
     if (!update?.transferID || !update.receiveOffer || decisionInFlight.current) return
     const id = update.transferID
     const offerID = update.receiveOffer.offerID
@@ -428,16 +610,20 @@ export function App() {
     setDecisionError('')
     try {
       if (!clientRef.current.decideReceive) throw new Error('Không có kết nối xác nhận phiên nhận.')
-      const accepted = await clientRef.current.decideReceive(id, offerID, accept)
+      const accepted = accept && paths !== undefined
+        ? await (clientRef.current.decideReceiveSelected
+          ? clientRef.current.decideReceiveSelected(id, offerID, paths)
+          : Promise.reject(new Error('Engine chưa hỗ trợ nhận tệp có chọn lọc.')))
+        : await clientRef.current.decideReceive(id, offerID, accept)
       if (!accepted) throw new Error('Backend không chấp nhận quyết định. Hãy kiểm tra trạng thái phiên.')
     } catch (err) {
-      const current = trackerRef.current.current()
-      if (current?.transferID === id && current.state === 'AWAITING_ACCEPTANCE' && current.receiveOffer?.offerID === offerID) {
-        setDecisionError(err instanceof Error ? err.message : 'Không thể gửi quyết định xác nhận.')
+      const current = transferUpdatesRef.current.get(id)
+      if (current?.state === 'AWAITING_ACCEPTANCE' && current.receiveOffer?.offerID === offerID && selectedTransferIDRef.current === id) {
+        setDecisionError(describeTransferError(err, 'Không thể gửi quyết định xác nhận.'))
       }
     } finally {
       try {
-        if (trackerRef.current.current()?.transferID === id) await probeSnapshot(id, true)
+        if (transferUpdatesRef.current.has(id)) await probeSnapshot(id, true)
       } finally {
         decisionInFlight.current = false
         setDecisionPending(false)
@@ -451,38 +637,28 @@ export function App() {
     let cancelIssue = ''
     try {
       const requested = await clientRef.current.cancelTransfer(transferID)
-      if (!requested) {
-        cancelIssue = 'Backend không chấp nhận yêu cầu hủy (phiên đã kết thúc, đang công bố hoặc không còn trong RAM).'
-      }
+      if (!requested) cancelIssue = 'Backend không chấp nhận yêu cầu hủy (phiên đã kết thúc, đang công bố hoặc không còn trong RAM).'
     } catch (err) {
-      cancelIssue = err instanceof Error ? err.message : 'Không thể gửi yêu cầu hủy phiên.'
+      cancelIssue = describeTransferError(err, 'Không thể gửi yêu cầu hủy phiên.')
     }
     const probe = await probeSnapshot(transferID, true)
-    const current = trackerRef.current.current()
-    const stillLost =
-      !probe.backendMissing &&
-      current?.transferID === transferID &&
-      isRunning(current.state) &&
-      trackerRef.current.snapshotFailures() >= MAX_SNAPSHOT_RETRIES
+    const current = transferUpdatesRef.current.get(transferID)
+    const stillLost = !probe.backendMissing && Boolean(current && isRunning(current.state)) &&
+      (snapshotFailuresRef.current.get(transferID) || 0) >= MAX_SNAPSHOT_RETRIES
     if (cancelIssue && stillLost) {
       setTrackingError(cancelIssue)
       setForceResetAvailable(true)
-    } else if (
-      cancelIssue &&
-      !probe.backendMissing &&
-      current?.transferID === transferID &&
-      isRunning(current.state)
-    ) {
+    } else if (cancelIssue && !probe.backendMissing && current && isRunning(current.state)) {
       setTrackingError(cancelIssue)
     }
   }
 
-  const openProjectPage = (url: typeof RELEASES_URL | typeof PROJECT_URL) => {
+  const openProjectPage = (url: typeof RELEASES_URL | typeof PROJECT_URL | typeof VERIFY_URL) => {
     // Never navigate the privileged desktop WebView to an external page.
     const host = window as Window & { go?: unknown; runtime?: { BrowserOpenURL?: (url: string) => void } }
     if (isDesktop || hasDesktopRuntime || host.go || host.runtime) {
       if (typeof host.runtime?.BrowserOpenURL !== 'function') {
-        setDiagnosticsMessage('Không thể mở trình duyệt. Hãy truy cập GitHub thủ công.')
+        setDiagnosticsMessage('Không thể mở trình duyệt. Hãy truy cập địa chỉ chính thức thủ công.')
         return
       }
       host.runtime.BrowserOpenURL(url)
@@ -516,9 +692,9 @@ export function App() {
       setAppError('Phiên truyền vẫn có thể đang chạy. Hãy hủy phiên và chờ xác nhận trước khi đặt lại.')
       return
     }
-    sessionEpoch.current++
-    trackerRef.current.reset()
-    snapshotInFlightRef.current = null
+    if (activeTransferID) snapshotInFlightRef.current.delete(activeTransferID)
+    selectedTransferIDRef.current = undefined
+    setSelectedTransferID(undefined)
     setTrackingLost(false)
     setBackendMissing(false)
     setTrackingError('')
@@ -529,7 +705,7 @@ export function App() {
     setDecisionError('')
     setAppError(
       force && !backendMissing
-        ? 'Chỉ đặt lại giao diện, chưa xác nhận backend đã dừng. Phiên mới có thể bị từ chối BUSY; hãy kiểm tra lại engine trước khi thử.'
+        ? 'Chỉ đặt lại giao diện, chưa xác nhận backend đã dừng. Phiên mới có thể bị từ chối khi đủ giới hạn phiên; hãy kiểm tra lại engine trước khi thử.'
         : '',
     )
   }
@@ -594,6 +770,19 @@ export function App() {
 
         {/* Main Content Screens */}
         <main ref={mainRef}>
+          {isDesktop && !useMock && releaseAvailable && releaseVersion !== dismissedVersion && (
+            <aside className="panel top-alert" role="status" aria-live="polite" style={{ marginBottom: '12px' }}>
+              <strong>Đã có CrocCoc v{releaseVersion}</strong>
+              <p>{updatePreparation || 'Có bản ổn định mới trên GitHub.'}</p>
+              <div className="alert-actions">
+                {installableVersion === releaseVersion && (
+                  <button type="button" className="button primary" disabled={busy} onClick={() => void installPreparedUpdate()}>Cập nhật và khởi động lại</button>
+                )}
+                <button type="button" className="button secondary" onClick={() => openProjectPage(RELEASES_URL)}>Xem bản phát hành</button>
+                <button type="button" className="button secondary" onClick={() => setDismissedVersion(releaseVersion)}>Để sau</button>
+              </div>
+            </aside>
+          )}
           {displayedError && (
             <div className="error-alert top-alert" role="alert">
               <span>{displayedError}</span>
@@ -653,7 +842,10 @@ export function App() {
             isMock={!isDesktop}
             onStartSend={handleStartSend}
             onSelectPaths={isDesktop ? handleSelectPaths : undefined}
+            subscribeFileDrop={isDesktop && !useMock ? clientRef.current.subscribeFileDrop : undefined}
+            inspectDroppedPaths={isDesktop && !useMock ? clientRef.current.inspectDroppedPaths : undefined}
             onCopySendCode={isDesktop ? handleCopySendCode : undefined}
+            onShareSendCode={isDesktop ? handleShareSendCode : undefined}
             onCancel={handleCancel}
             onReset={handleReset}
           />
@@ -684,8 +876,54 @@ export function App() {
                 <h1 id="history-title" tabIndex={-1}>
                   Phiên truyền
                 </h1>
-                <p>Xem các phiên được tạo trong lần mở này.</p>
+                <p>{Object.values(transferUpdates).filter(item => isRunning(item.state)).length} phiên đang hoạt động. Chọn một phiên để xem tiến độ, quyết định nhận hoặc hủy riêng từng phiên.</p>
               </header>
+
+              {isDesktop && !useMock && (
+                <section className="panel narrow" aria-labelledby="resume-list-title">
+                  <div className="panel-head">
+                    <h2 id="resume-list-title">Phiên có thể tiếp tục</h2>
+                    <span className="state">{resumeSessions.length} phiên</span>
+                  </div>
+                  <p className="panel-note">
+                    Phiên được lưu cục bộ dưới dạng mã hóa. CrocCoc sẽ xác minh lại thiết bị gửi, danh sách tệp và dữ liệu còn dang dở trước khi tiếp tục.
+                  </p>
+                  {resumeLoading && <p className="empty" role="status">Đang kiểm tra phiên đã lưu…</p>}
+                  {resumeError && <p className="error-alert" role="alert">{resumeError}</p>}
+                  {!resumeLoading && resumeSessions.length === 0 && !resumeError && (
+                    <p className="empty">Không có phiên truyền nào đang chờ tiếp tục.</p>
+                  )}
+                  {resumeSessions.length > 0 && (
+                    <ul className="file-list history-list">
+                      {resumeSessions.map((item) => (
+                        <li key={item.transferID}>
+                          <div className="file-label">
+                            <svg className="icon" aria-hidden="true">
+                              <use href={item.role === 'send' ? '#i-send' : '#i-receive'} />
+                            </svg>
+                            <div>
+                              <strong>{item.role === 'send' ? 'Tiếp tục gửi tệp' : 'Tiếp tục nhận tệp'}</strong>
+                              <div className="session-meta">
+                                {item.fileCount} mục · {new Intl.NumberFormat('vi-VN').format(BigInt(item.totalBytes))} byte · hết hạn {new Date(item.expiresAt).toLocaleString('vi-VN')}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="file-meta">
+                            <button
+                              type="button"
+                              className="button secondary"
+                              disabled={busy || Boolean(resumingTransferID)}
+                              onClick={() => void handleResumeTransfer(item)}
+                            >
+                              {resumingTransferID === item.transferID ? 'Đang khôi phục…' : 'Tiếp tục'}
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              )}
 
               <section className="panel narrow" aria-labelledby="history-list-title">
                 <div className="panel-head">
@@ -721,6 +959,19 @@ export function App() {
                           <span className={`session-badge badge-${item.status.toLowerCase()}`}>
                             {item.statusText}
                           </span>
+                          <button
+                            type="button"
+                            className="button secondary"
+                            aria-current={selectedTransferID === item.id ? 'true' : undefined}
+                            onClick={() => selectTransfer(item.id)}
+                          >
+                            Mở phiên
+                          </button>
+                          {transferUpdates[item.id] && isRunning(transferUpdates[item.id].state) && (
+                            <button type="button" className="button danger" onClick={() => void handleCancel(item.id)}>
+                              Hủy
+                            </button>
+                          )}
                         </div>
                       </li>
                     ))}
@@ -780,20 +1031,62 @@ export function App() {
                   {isDesktop && crocInfo?.message && (
                     <div>
                       <dt>Thông tin engine</dt>
-                      <dd>{crocInfo.message}</dd>
+                      <dd>{describeTransferError(crocInfo.message, 'Hãy kiểm tra bộ truyền tệp và cấu hình relay.')}</dd>
                     </div>
                   )}
                 </dl>
 
+                {isDesktop && !useMock && clientRef.current.getRelaySettings && clientRef.current.setRelaySettings && (
+                  <RelaySettings busy={busy}
+                    getSettings={clientRef.current.getRelaySettings}
+                    saveSettings={clientRef.current.setRelaySettings}
+                    onSaved={() => { void clientRef.current.getCrocInfo().then(setCrocInfo).catch(() => {}) }}
+                  />
+                )}
+                {isDesktop && !useMock && clientRef.current.getLANDiscovery && clientRef.current.setLANDiscoveryEnabled && (
+                  <LANDiscovery getSnapshot={clientRef.current.getLANDiscovery} setEnabled={clientRef.current.setLANDiscoveryEnabled} />
+                )}
                 <dl className="spec-list">
                   <div><dt>CrocCoc</dt><dd>{packageInfo.version}</dd></div>
                   <div><dt>Giấy phép</dt><dd>Apache-2.0</dd></div>
                 </dl>
+                {isDesktop && !useMock && <ReleaseTrustPanel trust={releaseTrust} openWebsite={() => openProjectPage(VERIFY_URL)} />}
                 <div className="alert-actions" style={{ marginTop: '16px', flexWrap: 'wrap' }}>
-                  <button type="button" className="button secondary" onClick={() => openProjectPage(RELEASES_URL)}>Kiểm tra bản mới</button>
+                  <button type="button" className="button secondary" onClick={() => void checkForUpdate()} disabled={checkingRelease}>{checkingRelease ? 'Đang kiểm tra...' : 'Kiểm tra bản mới'}</button>
+                  <button type="button" className={releaseAvailable ? 'button primary' : 'button secondary'} onClick={() => openProjectPage(RELEASES_URL)}>Xem bản phát hành</button>
                   <button type="button" className="button secondary" onClick={() => openProjectPage(PROJECT_URL)}>GitHub</button>
                   <button type="button" className="button secondary" onClick={() => void copyDiagnostics()}>Sao chép chẩn đoán</button>
                 </div>
+                {isDesktop && !useMock && (
+                  <div style={{ marginTop: '16px' }}>
+                    {clientRef.current.setNotificationsEnabled && (
+                      <>
+                        <label style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '8px' }}>
+                          <input type="checkbox" checked={notifyTransfers} onChange={e => {
+                            setNotifyTransfers(e.target.checked)
+                            saveUpdatePreference(window.localStorage, 'croccoc.transferNotifications.v1', e.target.checked)
+                          }} /> Thông báo Windows khi kết thúc phiên truyền
+                        </label>
+                        {notificationStatus && <p className="panel-note" role="status">{notificationStatus}</p>}
+                      </>
+                    )}
+                    <label style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      <input type="checkbox" checked={autoCheck} onChange={e => {
+                        setAutoCheck(e.target.checked)
+                        saveUpdatePreference(window.localStorage, UPDATE_CHECK_SETTING, e.target.checked)
+                      }} /> Tự động kiểm tra bản mới mỗi 6 giờ
+                    </label>
+                    <label style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' }}>
+                      <input type="checkbox" checked={autoDownload} onChange={e => {
+                        setAutoDownload(e.target.checked)
+                        saveUpdatePreference(window.localStorage, UPDATE_DOWNLOAD_SETTING, e.target.checked)
+                      }} /> Tự tải gói cập nhật đã ký khi rảnh
+                    </label>
+                    {releaseAvailable && <button type="button" className="button secondary" disabled={busy} onClick={() => void prepareRelease(releaseVersion)}>Thử tải bản cập nhật</button>}
+                    <p className="panel-note" role="status">{updatePreparation}</p>
+                  </div>
+                )}
+                <p className="panel-note" role="status" aria-live="polite">{releaseMessage}</p>
                 <p className="panel-note" role="status">{diagnosticsMessage}</p>
 
                 {import.meta.env.DEV && hasDesktopRuntime && (

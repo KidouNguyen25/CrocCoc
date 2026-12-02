@@ -1,6 +1,9 @@
-param([switch]$SkipVulnScan)
+param([switch]$SkipVulnScan, [switch]$Candidate)
 
 $ErrorActionPreference = "Stop"
+if ($Candidate -and $SkipVulnScan) {
+    throw "Candidate builds require the vulnerability scan."
+}
 
 if ($env:OS -ne "Windows_NT") {
     throw "This script must run on Windows."
@@ -11,17 +14,20 @@ $patchPath = (Resolve-Path (Join-Path $PSScriptRoot "..\croc-v11.6.4-manifest-on
 $upstreamCommit = "f4cfdc17e06ac8a5834e146666798170138c3391"
 $tempRoot = Join-Path $repoRoot ".tmp"
 $buildName = "croccoc-engine-spike-" + [guid]::NewGuid().ToString("N")
-$sourceName = "croccoc-engine-spike-source"
+$sourceName = "croccoc-engine-spike-source-verified"
 $buildRoot = Join-Path $tempRoot $sourceName
 $sourcePath = Join-Path $buildRoot "croc"
 $modPath = Join-Path $PSScriptRoot ($buildName + ".mod")
 $sumPath = Join-Path $PSScriptRoot ($buildName + ".sum")
 $outputPath = Join-Path $PSScriptRoot "croccoc-engine-spike.exe"
+if ($Candidate) {
+    $outputPath = Join-Path $tempRoot ($buildName + "-candidate.exe")
+}
 $go = (Get-Command go -ErrorAction Stop).Source
 $git = (Get-Command git -ErrorAction Stop).Source
 $oldLocation = Get-Location
 $goEnvironment = @{}
-foreach ($name in @("CGO_ENABLED", "GOARCH", "GOAMD64", "GOENV", "GOFLAGS", "GOTOOLCHAIN", "GOWORK", "GOOS")) {
+foreach ($name in @("CGO_ENABLED", "GOARCH", "GOAMD64", "GOENV", "GOFLAGS", "GOTOOLCHAIN", "GOWORK", "GOOS", "CROCCOC_TEST_CANDIDATE")) {
     $goEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $ownsBuildRoot = $false
@@ -64,10 +70,32 @@ try {
     $env:GOOS = "windows"
     Set-Location $PSScriptRoot
     Invoke-Native $go @("test", "-modfile=$modPath", "-trimpath", "-buildvcs=false", "-tags", "croc_no_tailcat", "./...")
+    $loopbackLog = & $go test "-modfile=$modPath" -trimpath -buildvcs=false -tags croc_no_tailcat -run "^TestCrocCocManifestOnlyLoopback$" -count=1 -timeout=60s -v github.com/schollz/croc/v11/src/croc
+    $loopbackExit = $LASTEXITCODE
+    $loopbackLog | Write-Output
+    if ($loopbackExit -ne 0 -or -not ($loopbackLog -match '^--- PASS: TestCrocCocManifestOnlyLoopback ')) {
+        throw "Required manifest loopback test did not pass."
+    }
+    Invoke-Native $go @("test", "-modfile=$modPath", "-trimpath", "-buildvcs=false", "-tags", "croc_no_tailcat", "-run", "^TestCrocCoc(ResumeHooksAndBundleSafety|ReceiveChunkHookDisablesBundleAndIsRetained)$", "-count=1", "-timeout=60s", "github.com/schollz/croc/v11/src/croc")
     Invoke-Native $go @("build", "-modfile=$modPath", "-trimpath", "-buildvcs=false", "-tags", "croc_no_tailcat", "-o", $outputPath, ".")
+    if ($Candidate) {
+        # Exercise the exact executable via the host's WorkerClient and a
+        # private loopback relay before scanning or reporting its digest.
+        $env:CROCCOC_TEST_CANDIDATE = (Resolve-Path -LiteralPath $outputPath).Path
+        $candidateLog = & $go test "-modfile=$modPath" -trimpath -buildvcs=false -tags croc_no_tailcat -run "^TestWorkerCandidate(Selective|InterruptedResume)IPC$" -count=1 -timeout=120s -v ./...
+        $candidateExit = $LASTEXITCODE
+        $candidateLog | Write-Output
+        if ($candidateExit -ne 0 -or
+            -not ($candidateLog -match '^--- PASS: TestWorkerCandidateSelectiveIPC ') -or
+            -not ($candidateLog -match '^--- PASS: TestWorkerCandidateInterruptedResumeIPC ')) {
+            throw "Required candidate IPC tests did not pass."
+        }
+    }
     if (-not $SkipVulnScan) {
         # Scan the exact compiled worker executable (including patched Croc and stdlib).
-        Invoke-Native govulncheck @("-mode=binary", $outputPath)
+        # Use the same reviewed scanner version as release-candidate.yml.
+        # go run does not require a global tool install or a second PATH.
+        Invoke-Native $go @("run", "golang.org/x/vuln/cmd/govulncheck@v1.10.0", "-mode=binary", $outputPath)
     }
     $pinPath = Join-Path $repoRoot "backend\transfer\worker_hash_windows.go"
     $pinMatch = [regex]::Match((Get-Content $pinPath -Raw), 'const PinnedWorkerSHA256 = "([A-F0-9]{64})"')
@@ -75,6 +103,11 @@ try {
         throw "Pinned worker hash is missing or invalid."
     }
     $actualHash = (Get-FileHash -LiteralPath $outputPath -Algorithm SHA256).Hash
+    if ($Candidate) {
+        Write-Output "Built verified candidate (not a pinned release): $outputPath"
+        Write-Output "SHA-256: $actualHash"
+        return
+    }
     if ($actualHash -ne $pinMatch.Groups[1].Value) {
         throw "Built worker hash does not match pinned worker hash."
     }

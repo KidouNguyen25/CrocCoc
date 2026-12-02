@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	workerWireVersion  = 2
+	workerWireVersion  = 3
 	workerRequestLimit = 8192 // keep equal to requestLimit in the worker
 )
 
@@ -32,6 +32,7 @@ type workerStartRequest struct {
 	Version         int      `json:"version"`
 	Mode            string   `json:"mode,omitempty"`
 	Code            string   `json:"code"`
+	ResumeRoom      string   `json:"resumeRoom,omitempty"`
 	RelayAddress    string   `json:"relayAddress"`
 	RelayPassword   string   `json:"relayPassword"`
 	ManifestDigest  string   `json:"manifestDigest,omitempty"`
@@ -45,6 +46,29 @@ type workerManifestFrame struct {
 	OfferID       string          `json:"offerID,omitempty"`
 	Entries       []ManifestEntry `json:"entries,omitempty"`
 	ProgressBytes int64           `json:"progressBytes,omitempty"`
+	Selective     bool            `json:"selective,omitempty"`
+	ResumeRoom    string          `json:"resumeRoom,omitempty"`
+	PeerHint      string          `json:"peerHint,omitempty"`
+	Path          string          `json:"path,omitempty"`
+	BlockIndex    int             `json:"blockIndex,omitempty"`
+}
+
+// ResumeMetadata is private engine-to-host state. Never emit it through
+// Wails events or UI payloads; only DPAPI-protected checkpoint storage may
+// retain the reconnect room and peer continuity hint.
+type ResumeMetadata struct {
+	ReconnectRoom string
+	PeerHint      string
+}
+
+func resumeMetadataFromFrame(frame workerManifestFrame) (ResumeMetadata, error) {
+	if frame.ResumeRoom == "" && frame.PeerHint == "" {
+		return ResumeMetadata{}, nil
+	}
+	if !validResumeHex(frame.ResumeRoom, 32) || !validResumeHex(frame.PeerHint, 32) {
+		return ResumeMetadata{}, ErrWorkerProtocol
+	}
+	return ResumeMetadata{ReconnectRoom: frame.ResumeRoom, PeerHint: frame.PeerHint}, nil
 }
 
 type workerDecisionFrame struct {
@@ -52,6 +76,7 @@ type workerDecisionFrame struct {
 	OfferID    string `json:"offerID"`
 	Accept     *bool  `json:"accept"`
 	PayloadDir string `json:"payloadDir,omitempty"`
+	Selection  string `json:"selection,omitempty"`
 }
 
 // WorkerClient speaks to the private engine helper over stdin/stdout. The
@@ -184,7 +209,9 @@ func readWorkerFrameWithin(ctx context.Context, reader *bufio.Reader, dst any, t
 
 func readWorkerCompletion(ctx context.Context, cmd *exec.Cmd, job *workerJob, cancel context.CancelFunc, stdin io.WriteCloser,
 	reader *bufio.Reader, firstTimeout time.Duration, firstTimeoutErr error, payloadTimeout time.Duration,
-	onTransferStarted func(), onProgress func(int64), secrets ...string) (workerManifestFrame, error) {
+	onTransferStarted func(), onProgress func(int64),
+	onResume func(ResumeMetadata) error, onResumeBlock func(string, int) error,
+	secrets ...string) (workerManifestFrame, error) {
 	timeout := firstTimeout
 	timeoutErr := firstTimeoutErr
 	for {
@@ -227,6 +254,42 @@ func readWorkerCompletion(ctx context.Context, cmd *exec.Cmd, job *workerJob, ca
 			}
 			timeout = payloadTimeout
 			timeoutErr = ErrPayloadTimeout
+		case "resume":
+			metadata, err := resumeMetadataFromFrame(frame)
+			if err != nil || metadata.ReconnectRoom == "" {
+				if cleanupErr := stopWorker(cmd, job, cancel); cleanupErr != nil {
+					return workerManifestFrame{}, cleanupErr
+				}
+				return workerManifestFrame{}, ErrWorkerProtocol
+			}
+			if onResume != nil {
+				if err := onResume(metadata); err != nil {
+					if cleanupErr := stopWorker(cmd, job, cancel); cleanupErr != nil {
+						return workerManifestFrame{}, cleanupErr
+					}
+					return workerManifestFrame{}, err
+				}
+			}
+			timeout = payloadTimeout
+			timeoutErr = ErrPayloadTimeout
+		case "resume_block":
+			parts, ok := safeRelativePath(frame.Path)
+			if !ok || strings.Join(parts, "/") != frame.Path || frame.BlockIndex < 0 {
+				if cleanupErr := stopWorker(cmd, job, cancel); cleanupErr != nil {
+					return workerManifestFrame{}, cleanupErr
+				}
+				return workerManifestFrame{}, ErrWorkerProtocol
+			}
+			if onResumeBlock != nil {
+				if err := onResumeBlock(frame.Path, frame.BlockIndex); err != nil {
+					if cleanupErr := stopWorker(cmd, job, cancel); cleanupErr != nil {
+						return workerManifestFrame{}, cleanupErr
+					}
+					return workerManifestFrame{}, err
+				}
+			}
+			timeout = payloadTimeout
+			timeoutErr = ErrPayloadTimeout
 		default:
 			if err := waitWorker(cmd, job, stdin, cancel); err != nil {
 				return workerManifestFrame{}, err
@@ -251,7 +314,7 @@ func (w *WorkerClient) ReceiveManifest(
 	code, relayAddress, relayPassword string,
 	decide func(ReceiveOffer) (bool, string, error),
 ) error {
-	return w.receiveManifest(ctx, "", false, code, relayAddress, relayPassword, decide, nil)
+	return w.receiveManifest(ctx, "", false, "", code, relayAddress, relayPassword, decide, nil, nil, nil, nil)
 }
 
 // ReceiveAndContinue runs payload receive inside workingDir after the
@@ -263,7 +326,7 @@ func (w *WorkerClient) ReceiveAndContinue(
 	code, relayAddress, relayPassword string,
 	decide func(ReceiveOffer) (bool, string, error),
 ) error {
-	return w.receiveManifest(ctx, workingDir, true, code, relayAddress, relayPassword, decide, nil)
+	return w.receiveManifest(ctx, workingDir, true, "", code, relayAddress, relayPassword, decide, nil, nil, nil, nil)
 }
 
 // ReceiveAndContinueWithProgress extends ReceiveAndContinue with a delta-byte
@@ -275,7 +338,32 @@ func (w *WorkerClient) ReceiveAndContinueWithProgress(
 	decide func(ReceiveOffer) (bool, string, error),
 	onProgress func(int64),
 ) error {
-	return w.receiveManifest(ctx, workingDir, true, code, relayAddress, relayPassword, decide, onProgress)
+	return w.receiveManifest(ctx, workingDir, true, "", code, relayAddress, relayPassword, decide, onProgress, nil, nil, nil)
+}
+
+// ReceiveAndContinueSelected supplies a selection only for workers advertising support.
+// The callback returns nil for legacy accept-all behavior.
+func (w *WorkerClient) ReceiveAndContinueSelected(
+	ctx context.Context, code, relayAddress, relayPassword string,
+	decide func(ReceiveOffer) (bool, string, error),
+	onProgress func(int64), selection func() []ManifestEntry,
+) error {
+	return w.receiveManifest(ctx, "", true, "", code, relayAddress, relayPassword, decide, onProgress, nil, nil, selection)
+}
+
+// ReceiveAndContinueResumable continues a previously consented receive stage.
+// onResume persists a newly negotiated authenticated room; onResumeBlock
+// persists a block hash after the worker has flushed the completed block.
+func (w *WorkerClient) ReceiveAndContinueResumable(
+	ctx context.Context, code, relayAddress, relayPassword, resumeRoom string,
+	decide func(ReceiveOffer) (bool, string, error),
+	onProgress func(int64),
+	onResume func(ResumeMetadata) error,
+	onResumeBlock func(string, int) error,
+	selection func() []ManifestEntry,
+) error {
+	return w.receiveManifest(ctx, "", true, resumeRoom, code, relayAddress, relayPassword,
+		decide, onProgress, onResume, onResumeBlock, selection)
 }
 
 // Send transfers validated source paths through private worker stdin. Paths
@@ -287,25 +375,43 @@ func (w *WorkerClient) Send(
 	paths []string,
 	manifestDigest string,
 ) error {
-	return w.send(ctx, code, relayAddress, relayPassword, paths, manifestDigest, nil, nil)
+	return w.send(ctx, code, relayAddress, relayPassword, paths, manifestDigest, "", nil, nil, nil)
+}
+
+// SendResumable resumes a send from the last DPAPI-protected reconnect room.
+// The callback persists newly negotiated rooms only after Croc authenticates
+// the receiving peer through its normal PAKE exchange.
+func (w *WorkerClient) SendResumable(
+	ctx context.Context,
+	code, relayAddress, relayPassword string,
+	paths []string,
+	manifestDigest, resumeRoom string,
+	onResume func(ResumeMetadata) error,
+	onTransferStarted func(),
+	onProgress func(int64),
+) error {
+	return w.send(ctx, code, relayAddress, relayPassword, paths, manifestDigest,
+		resumeRoom, onResume, onTransferStarted, onProgress)
 }
 
 func (w *WorkerClient) send(
 	ctx context.Context,
 	code, relayAddress, relayPassword string,
 	paths []string,
-	manifestDigest string,
+	manifestDigest, resumeRoom string,
+	onResume func(ResumeMetadata) error,
 	onTransferStarted func(),
 	onProgress func(int64),
 ) error {
 	if w == nil || w.path == "" || ctx == nil || code == "" || relayPassword == "" ||
 		len(paths) == 0 || len(manifestDigest) != 64 || strings.ContainsAny(code, "\r\n\x00") ||
-		strings.ContainsAny(relayPassword, "\r\n\x00") {
+		strings.ContainsAny(relayPassword, "\r\n\x00") ||
+		(resumeRoom != "" && !validResumeHex(resumeRoom, 32)) {
 		return ErrWorkerProtocol
 	}
 	request, err := json.Marshal(workerStartRequest{
 		Version: workerWireVersion, Mode: "send", Code: code,
-		RelayAddress: relayAddress, RelayPassword: relayPassword,
+		ResumeRoom: resumeRoom, RelayAddress: relayAddress, RelayPassword: relayPassword,
 		ManifestDigest: manifestDigest, Paths: append([]string(nil), paths...),
 	})
 	if err != nil {
@@ -351,7 +457,7 @@ func (w *WorkerClient) send(
 		return workerStatusError(ready.Status)
 	}
 	result, err := readWorkerCompletion(ctx, cmd, job, cancel, stdin, reader, PeerWaitTimeout, ErrPeerTimeout,
-		PayloadIdleTimeout, onTransferStarted, onProgress, code, relayPassword)
+		PayloadIdleTimeout, onTransferStarted, onProgress, onResume, nil, code, relayPassword)
 	if err != nil {
 		return err
 	}
@@ -365,17 +471,21 @@ func (w *WorkerClient) receiveManifest(
 	ctx context.Context,
 	workingDir string,
 	continuePayload bool,
-	code, relayAddress, relayPassword string,
+	resumeRoom, code, relayAddress, relayPassword string,
 	decide func(ReceiveOffer) (bool, string, error),
 	onProgress func(int64),
+	onResume func(ResumeMetadata) error,
+	onResumeBlock func(string, int) error,
+	selection func() []ManifestEntry,
 ) error {
 	if w == nil || w.path == "" || ctx == nil || decide == nil ||
 		code == "" || relayPassword == "" ||
-		strings.ContainsAny(code, "\r\n\x00") || strings.ContainsAny(relayPassword, "\r\n\x00") {
+		strings.ContainsAny(code, "\r\n\x00") || strings.ContainsAny(relayPassword, "\r\n\x00") ||
+		(resumeRoom != "" && !validResumeHex(resumeRoom, 32)) {
 		return ErrWorkerProtocol
 	}
 	requestBytes, err := json.Marshal(workerStartRequest{
-		Version: workerWireVersion, Code: code,
+		Version: workerWireVersion, Code: code, ResumeRoom: resumeRoom,
 		RelayAddress: relayAddress, RelayPassword: relayPassword,
 		ContinuePayload: continuePayload,
 	})
@@ -450,6 +560,16 @@ func (w *WorkerClient) receiveManifest(
 		}
 		return workerStatusError(offerFrame.Status)
 	}
+	resumeMetadata, metadataErr := resumeMetadataFromFrame(offerFrame)
+	if metadataErr != nil || (resumeRoom != "" && resumeMetadata.ReconnectRoom == "") {
+		if cleanupErr := stopWorker(cmd, job, cancel); cleanupErr != nil {
+			return cleanupErr
+		}
+		if metadataErr != nil {
+			return metadataErr
+		}
+		return ErrResumeCheckpoint
+	}
 	offer, err := PrepareReceiveOffer(offerFrame.Entries, nowUTC())
 	if err != nil {
 		if cleanupErr := stopWorker(cmd, job, cancel); cleanupErr != nil {
@@ -458,10 +578,21 @@ func (w *WorkerClient) receiveManifest(
 		return err
 	}
 	offer.OfferID = offerFrame.OfferID
+	offer.Selective = offerFrame.Selective && continuePayload
 	accept, payloadDir, err := decide(offer)
 	decisionErr := err
 	if err != nil {
 		accept = false
+	}
+	if accept && continuePayload && resumeRoom != "" && onResume == nil {
+		accept = false
+		decisionErr = ErrResumeCheckpoint
+	}
+	if accept && continuePayload && onResume != nil && resumeMetadata.ReconnectRoom != "" {
+		if err := onResume(resumeMetadata); err != nil {
+			accept = false
+			decisionErr = err
+		}
 	}
 	if continuePayload && accept && payloadDir == "" {
 		payloadDir = workingDir
@@ -469,8 +600,26 @@ func (w *WorkerClient) receiveManifest(
 	if !continuePayload {
 		payloadDir = ""
 	}
+	var mask string
+	if accept && selection != nil {
+		if selected := selection(); selected != nil {
+			if !offer.Selective {
+				decisionErr = ErrWorkerProtocol
+				accept = false
+			} else {
+				mask, decisionErr = EncodeReceiveSelection(offerFrame.Entries, selected)
+				if decisionErr != nil {
+					accept = false
+				}
+			}
+		}
+	}
+	if !accept {
+		mask = ""
+		payloadDir = ""
+	}
 	if err := encoder.Encode(workerDecisionFrame{
-		Version: workerWireVersion, OfferID: offer.OfferID, Accept: &accept, PayloadDir: payloadDir,
+		Version: workerWireVersion, OfferID: offer.OfferID, Accept: &accept, PayloadDir: payloadDir, Selection: mask,
 	}); err != nil {
 		if cleanupErr := stopWorker(cmd, job, cancel); cleanupErr != nil {
 			return cleanupErr
@@ -478,7 +627,7 @@ func (w *WorkerClient) receiveManifest(
 		return ErrWorkerProtocol
 	}
 	result, err := readWorkerCompletion(ctx, cmd, job, cancel, stdin, reader, PayloadIdleTimeout, ErrPayloadTimeout,
-		PayloadIdleTimeout, nil, onProgress, code, relayPassword)
+		PayloadIdleTimeout, nil, onProgress, onResume, onResumeBlock, code, relayPassword)
 	if err != nil {
 		return err
 	}

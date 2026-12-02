@@ -20,7 +20,7 @@ func (c *Coordinator) PresentReceiveOffer(
 // without replacing its opaque identifier. The ID must come from the private
 // worker frame and is never accepted from UI input.
 func (c *Coordinator) PresentReceiveOfferWithID(
-	id string, entries []ManifestEntry, offerID string, now time.Time,
+	id string, entries []ManifestEntry, offerID string, now time.Time, selective ...bool,
 ) (SessionSnapshot, ReceiveOffer, error) {
 	if offerID == "" {
 		return SessionSnapshot{}, ReceiveOffer{}, ErrUnsafeOffer
@@ -30,6 +30,7 @@ func (c *Coordinator) PresentReceiveOfferWithID(
 		return SessionSnapshot{}, ReceiveOffer{}, err
 	}
 	offer.OfferID = offerID
+	offer.Selective = len(selective) == 1 && selective[0]
 	return c.presentReceiveOffer(id, entries, offer, now)
 }
 

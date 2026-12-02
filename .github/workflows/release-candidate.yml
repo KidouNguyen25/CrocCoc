@@ -1,84 +1,158 @@
-name: Windows release candidate
+name: Windows release with CrocCoc Web Trust
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: Candidate version (e.g. 0.1.0-rc.1)
+        description: Release version (e.g. 0.2.1-rc.1 or 0.2.1)
         required: true
         type: string
+      allow_stable_web_trust:
+        description: Allow stable release without Authenticode; Windows SmartScreen may still warn
+        required: true
+        default: false
+        type: boolean
 permissions:
-  contents: read
+  contents: write
   id-token: write
   attestations: write
   artifact-metadata: write
+  deployments: read
 concurrency:
-  group: windows-release-candidate
+  group: croccoc-windows-release
   cancel-in-progress: false
 jobs:
-  candidate:
-    runs-on: windows-2025
-    timeout-minutes: 45
+  signing-environment:
+    runs-on: ubuntu-latest
+    permissions:
+      deployments: read
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Require a configured release-signing reviewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          count="$(gh api repos/KidouNguyen25/CrocCoc/environments/release-signing --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length')"
+          if [[ "$count" -lt 1 ]]; then echo 'Configure at least one required reviewer for the release-signing environment.'; exit 1; fi
+  release:
+    needs: signing-environment
+    runs-on: windows-2025
+    environment: release-signing
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Validate candidate version
+      - name: Validate release version and trusted source branch
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ inputs.version }}
+          ALLOW_STABLE: ${{ inputs.allow_stable_web_trust }}
         run: |
-          if ($env:RELEASE_VERSION -notmatch '^\d+\.\d+\.\d+-(rc|mvp|beta)\.[1-9]\d*$') { throw 'Prerelease only' }
+          if ($env:GITHUB_REF -cne 'refs/heads/main') { throw 'Run releases only from reviewed main.' }
+          if ($env:RELEASE_VERSION -notmatch '^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(-(rc|mvp|beta)\.[1-9]\d*)?$') { throw 'Invalid release version.' }
           $app = (Get-Content -Raw wails.json | ConvertFrom-Json).info.productVersion
-          if (($env:RELEASE_VERSION -split '-', 2)[0] -ne $app) { throw 'Version does not match wails.json.' }
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+          if (($env:RELEASE_VERSION -split '-', 2)[0] -cne $app) { throw 'Release version does not match wails.json.' }
+          $stable = $env:RELEASE_VERSION -ceq $app
+          if ($stable -and $env:ALLOW_STABLE -ne 'true') { throw 'Stable publication requires explicit allow_stable_web_trust=true.' }
+          if (-not $stable -and $env:ALLOW_STABLE -eq 'true') { throw 'Do not set stable override for a prerelease.' }
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: '1.27.4'
           cache: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24.21.0'
-      - name: Install build tools
+      - name: Install pinned build tools
         shell: pwsh
         run: |
           go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
-          if ($LASTEXITCODE -ne 0) { throw 'Wails install failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Wails install failed.' }
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-          if ($LASTEXITCODE -ne 0) { throw 'govulncheck install failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'govulncheck install failed.' }
           "$(go env GOPATH)\bin" >> $env:GITHUB_PATH
       - name: Parse release scripts
         shell: pwsh
         run: ./scripts/qa/check-release-scripts.ps1
-      - name: Build and run quality gates
+      - name: Build reviewed package and installer
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ inputs.version }}
+          ALLOW_STABLE: ${{ inputs.allow_stable_web_trust }}
         run: |
-          ./scripts/build-release.ps1 -PackageVersion $env:RELEASE_VERSION
+          if ($env:ALLOW_STABLE -eq 'true') {
+            ./scripts/build-release.ps1 -PackageVersion $env:RELEASE_VERSION -AllowWebTrustStable
+          } else {
+            ./scripts/build-release.ps1 -PackageVersion $env:RELEASE_VERSION
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Release package build failed.' }
           ./scripts/build-installer.ps1 -PackageVersion $env:RELEASE_VERSION -DownloadWebView2Bootstrapper
-      - name: Verify packaged bytes
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
+      - name: Sign and verify final release hashes
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ inputs.version }}
-        run: ./scripts/verify-release.ps1 -PackageVersion $env:RELEASE_VERSION
+          CROCCOC_UPDATE_SIGNING_KEY: ${{ secrets.CROCCOC_UPDATE_SIGNING_KEY }}
+        run: |
+          $stage = "release/CrocCoc-$env:RELEASE_VERSION-win64"
+          $installer = "release/CrocCoc-$env:RELEASE_VERSION-win64-setup.exe"
+          node scripts/sign-release-trust.mjs $env:RELEASE_VERSION "$stage/CrocCoc.exe" $installer release/trust.json
+          if ($LASTEXITCODE -ne 0) { throw 'Ed25519 release trust signing failed.' }
+          node scripts/verify-release-trust.mjs $env:RELEASE_VERSION "$stage/CrocCoc.exe" $installer release/trust.json
+          if ($LASTEXITCODE -ne 0) { throw 'Ed25519 release trust verification failed.' }
+          ./scripts/verify-release.ps1 -PackageVersion $env:RELEASE_VERSION -RequireWebTrust
+          if ($LASTEXITCODE -ne 0) { throw 'Final release verification failed.' }
       - name: Smoke test installer on disposable Windows runner
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ inputs.version }}
-        run: ./scripts/qa/smoke-installer.ps1 -PackageVersion $env:RELEASE_VERSION
-      - name: Attest portable ZIP and installer (public repositories)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./scripts/qa/smoke-installer.ps1 -PackageVersion $env:RELEASE_VERSION
+      - name: Attest final release assets (public repository)
         if: github.event.repository.private == false
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: |
             release/*.zip
             release/*-setup.exe
-      - name: Upload unsigned QA candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+            release/trust.json
+      - name: Verify provenance of final release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          gh attestation verify "release/CrocCoc-$env:RELEASE_VERSION-win64.zip" --repo KidouNguyen25/CrocCoc
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP provenance verification failed.' }
+          gh attestation verify "release/CrocCoc-$env:RELEASE_VERSION-win64-setup.exe" --repo KidouNguyen25/CrocCoc
+          if ($LASTEXITCODE -ne 0) { throw 'Installer provenance verification failed.' }
+          gh attestation verify release/trust.json --repo KidouNguyen25/CrocCoc
+          if ($LASTEXITCODE -ne 0) { throw 'Trust manifest provenance verification failed.' }
+      - name: Publish official GitHub release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          $assets = @(
+            "release/CrocCoc-$env:RELEASE_VERSION-win64.zip",
+            "release/CrocCoc-$env:RELEASE_VERSION-win64-setup.exe",
+            "release/download-SHA256SUMS.txt",
+            "release/trust.json"
+          )
+          foreach ($asset in $assets) { if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Missing release asset: $asset" } }
+          $releaseArgs = @('release','create',"v$env:RELEASE_VERSION") + $assets + @('--repo','KidouNguyen25/CrocCoc','--title',"CrocCoc v$env:RELEASE_VERSION (Windows x64)",'--notes-file','docs/release-readme.txt','--target',$env:GITHUB_SHA)
+          if ($env:RELEASE_VERSION.Contains('-')) { $releaseArgs += '--prerelease' }
+          gh @releaseArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create the official GitHub release.' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: CrocCoc-${{ inputs.version }}-unsigned
+          name: CrocCoc-${{ inputs.version }}-verified-release
           path: |
             release/*.zip
             release/*-setup.exe
             release/download-SHA256SUMS.txt
+            release/trust.json
             release/installer-smoke.json
           if-no-files-found: error

@@ -25,9 +25,11 @@ const stagePrefix = ".croccoc-stage-"
 type StageOwnership struct {
 	StageName       string            `json:"stageName"`
 	MarkerNonce     string            `json:"markerNonce"`
+	TransferID      string            `json:"transferID,omitempty"`
 	DestinationPath string            `json:"destinationPath"`
 	Destination     DirectoryIdentity `json:"destination"`
 	Stage           DirectoryIdentity `json:"stage"`
+	Payload         DirectoryIdentity `json:"payload,omitempty"`
 	Status          string            `json:"status"`
 	CreatedAt       time.Time         `json:"createdAt"`
 }
@@ -48,6 +50,7 @@ type ReceiveStage struct {
 	completed        map[string]DirectoryIdentity
 	stageDirectories map[string]DirectoryIdentity
 	prepared         bool
+	resume           bool
 	destinationPath  string
 	payloadID        DirectoryIdentity
 	manifestDigest   [32]byte
@@ -135,7 +138,25 @@ func PrepareReceiveStage(lease *DestinationLease, entries []ManifestEntry) (*Rec
 	return prepareReceiveStageAt(lease, entries, journalDir)
 }
 
+// PrepareReceiveStageForTransfer binds the durable stage journal to the
+// opaque transfer ID so startup recovery can retain only a valid resume stage.
+func PrepareReceiveStageForTransfer(lease *DestinationLease, entries []ManifestEntry, transferID string) (*ReceiveStage, error) {
+	if !validResumeHex(transferID, 16) {
+		return nil, ErrUnsafeStorage
+	}
+	cacheDir, err := os.UserCacheDir()
+	if err != nil || cacheDir == "" {
+		return nil, ErrUnsafeStorage
+	}
+	journalDir := filepath.Join(cacheDir, "CrocCoc", "staging")
+	return prepareReceiveStageAtForTransfer(lease, entries, journalDir, transferID)
+}
+
 func prepareReceiveStageAt(lease *DestinationLease, entries []ManifestEntry, journalDir string) (_ *ReceiveStage, err error) {
+	return prepareReceiveStageAtForTransfer(lease, entries, journalDir, "")
+}
+
+func prepareReceiveStageAtForTransfer(lease *DestinationLease, entries []ManifestEntry, journalDir, transferID string) (_ *ReceiveStage, err error) {
 	if lease == nil || lease.VerifyCurrentPath() != nil {
 		return nil, ErrUnsafeStorage
 	}
@@ -211,9 +232,11 @@ func prepareReceiveStageAt(lease *DestinationLease, entries []ManifestEntry, jou
 	stage.ownership = StageOwnership{
 		StageName:       stage.StageName,
 		MarkerNonce:     nonce,
+		TransferID:      transferID,
 		DestinationPath: lease.path,
 		Destination:     lease.id,
 		Stage:           stageIdentity,
+		Payload:         payloadIdentity,
 		Status:          "prepared",
 		CreatedAt:       time.Now().UTC(),
 	}

@@ -12,6 +12,7 @@ import (
 // It is metadata only: constructing an offer never authorizes payload download.
 type ReceiveOffer struct {
 	OfferID    string      `json:"offerID"`
+	Selective  bool        `json:"selective,omitempty"`
 	Items      []OfferItem `json:"items"`
 	FileCount  int         `json:"fileCount"`
 	TotalBytes string      `json:"totalBytes"`

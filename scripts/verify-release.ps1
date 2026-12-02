@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory=$true)][ValidatePattern('^\d+\.\d+\.\d+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$')][string]$PackageVersion,
     [switch]$RequireSigned,
+    [switch]$RequireWebTrust,
     [ValidatePattern('^(|[A-Fa-f0-9]{40})$')][string]$ExpectedSignerThumbprint = "",
     [ValidatePattern('^(|[A-Fa-f0-9]{40})$')][string]$ExpectedWorkerSignerThumbprint = ""
 )
@@ -31,7 +32,10 @@ if ($app -ne $frontend.version -or ($PackageVersion -split '-', 2)[0] -ne $app -
     $manifest.gitSha -ne $head -or $manifest.sourceDirty -ne $false -or $manifest.qualityGatesSkipped -ne $false) {
     throw "Manifest, version, source or quality gate mismatch."
 }
-if ($PackageVersion -eq $app -and -not $RequireSigned) { throw "Stable package must pass the signed gate." }
+if ($RequireSigned -and $RequireWebTrust) { throw "Choose exactly one trust gate." }
+if ($PackageVersion -eq $app -and -not ($RequireSigned -or $RequireWebTrust)) {
+    throw "Stable package must pass either trusted Authenticode or the signed CrocCoc web-trust gate."
+}
 if ($RequireSigned) {
     if ($PackageVersion -ne $app -or -not $ExpectedSignerThumbprint) { throw "Stable verification requires a stable version and the approved signer certificate thumbprint." }
     if (-not $ExpectedWorkerSignerThumbprint) { $ExpectedWorkerSignerThumbprint = $ExpectedSignerThumbprint }
@@ -118,4 +122,10 @@ if ($RequireSigned) {
     Assert-Signed (Join-Path $stage "bin/croccoc-engine.exe") $ExpectedWorkerSignerThumbprint
     Assert-Signed $installer $ExpectedSignerThumbprint
 }
-Write-Output "Verified $name (Git $head); signed gate required: $RequireSigned. Installer install/uninstall and E2E QA are separate."
+if ($RequireWebTrust) {
+    $trustPath = Join-Path $release "trust.json"
+    if (-not (Test-Path -LiteralPath $trustPath -PathType Leaf)) { throw "Signed web trust manifest is missing." }
+    & node (Join-Path $root "scripts/verify-release-trust.mjs") $PackageVersion (Join-Path $stage "CrocCoc.exe") $installer $trustPath
+    if ($LASTEXITCODE -ne 0) { throw "Signed web trust verification failed." }
+}
+Write-Output "Verified $name (Git $head); Authenticode required: $RequireSigned; CrocCoc web trust required: $RequireWebTrust. Installer install/uninstall and E2E QA are separate."

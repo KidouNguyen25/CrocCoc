@@ -1,0 +1,91 @@
+name: CrocCoc Windows QA (v0.2.x)
+
+on:
+  push:
+    branches: ['develop/v0.2.0', 'develop/v0.2.1']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: croccoc-windows-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-qa:
+    if: github.ref == 'refs/heads/develop/v0.2.0' || github.ref == 'refs/heads/develop/v0.2.1'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.21.0'
+      - name: Verify source and toolchain
+        run: |
+          $required = @(
+            'backend/transfer/coordinator_registry.go',
+            'backend/transfer/resource_locks.go',
+            'backend/transfer/resume_runtime_windows.go',
+            'backend/engine-spike/croc-v11.6.4-manifest-only.patch',
+            'backend/engine-spike/worker/build.ps1',
+            'backend/engine-spike/worker/candidate_resume_windows_test.go'
+          )
+          foreach ($path in $required) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "Required source is missing: $path"
+            }
+          }
+          git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot identify checkout' }
+          go version
+          if ($LASTEXITCODE -ne 0) { throw 'Go unavailable' }
+      - name: Frontend tests and production build
+        run: |
+          npm --prefix frontend ci
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          npm --prefix frontend test
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed' }
+          npm --prefix frontend run build
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
+      - name: Windows native tests and vet
+        run: |
+          go test -count=1 -timeout=5m ./...
+          if ($LASTEXITCODE -ne 0) { throw 'Native Go tests failed' }
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { throw 'Go vet failed' }
+      - name: Windows transfer race tests
+        run: |
+          if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
+            throw 'Windows race detector requires an available C compiler'
+          }
+          $env:CGO_ENABLED = '1'
+          go test -race -count=3 -timeout=8m ./backend/transfer
+          if ($LASTEXITCODE -ne 0) { throw 'Transfer race tests failed' }
+      - name: Rebuild Croc candidate and require IPC acceptance
+        if: success() || failure()
+        run: |
+          & powershell.exe -NoProfile -File backend/engine-spike/worker/build.ps1 -Candidate
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate build or acceptance failed' }
+          git diff --exit-code --
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate build changed tracked files' }
+      - name: Record QA scope
+        if: always()
+        run: |
+          @"
+          ## Windows automated QA
+          Commit: $env:GITHUB_SHA
+          Runner: $env:RUNNER_OS
+
+          See step results for pass/fail. Single-runner IPC is not multi-device acceptance. No release, worker promotion or signing is performed by this workflow.
+          "@ | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY

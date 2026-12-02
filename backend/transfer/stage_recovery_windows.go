@@ -67,7 +67,7 @@ func recoverOwnedReceiveStage(journalPath string) error {
 		// A destination that no longer exists took its stage with it; keeping
 		// the journal would block every future launch.
 		if _, statErr := os.Lstat(ownership.DestinationPath); errors.Is(statErr, os.ErrNotExist) {
-			return finishStageRecovery(journalPath, lockPath, &lock)
+			return finishStageRecoveryForOwnership(journalPath, lockPath, &lock, ownership.TransferID)
 		}
 		return ErrRecoveryPending
 	}
@@ -78,7 +78,7 @@ func recoverOwnedReceiveStage(journalPath string) error {
 	stagePath := filepath.Join(ownership.DestinationPath, ownership.StageName)
 	if _, err := os.Lstat(stagePath); errors.Is(err, os.ErrNotExist) {
 		_ = lease.Close()
-		return finishStageRecovery(journalPath, lockPath, &lock)
+		return finishStageRecoveryForOwnership(journalPath, lockPath, &lock, ownership.TransferID)
 	} else if err != nil {
 		_ = lease.Close()
 		return ErrRecoveryPending
@@ -109,6 +109,14 @@ func recoverOwnedReceiveStage(journalPath string) error {
 		_ = lease.Close()
 		return ErrRecoveryPending
 	}
+	if shouldRetainResumeStage(ownership, journalPath) {
+		stageCloseErr := windows.CloseHandle(stage)
+		leaseCloseErr := lease.Close()
+		if stageCloseErr != nil || leaseCloseErr != nil {
+			return ErrRecoveryPending
+		}
+		return nil
+	}
 	// The verified stage handle stays open without delete sharing, so the
 	// directory cannot be renamed or replaced while its children are removed.
 	children, readErr := os.ReadDir(stagePath)
@@ -129,7 +137,43 @@ func recoverOwnedReceiveStage(journalPath string) error {
 	if err := lease.Close(); err != nil {
 		return ErrRecoveryPending
 	}
-	return finishStageRecovery(journalPath, lockPath, &lock)
+	return finishStageRecoveryForOwnership(journalPath, lockPath, &lock, ownership.TransferID)
+}
+
+func shouldRetainResumeStage(ownership StageOwnership, journalPath string) bool {
+	return shouldRetainResumeStageWith(ownership, journalPath, LoadResumeSession)
+}
+
+func shouldRetainResumeStageWith(
+	ownership StageOwnership,
+	journalPath string,
+	load func(string) (ResumeCheckpoint, ResumeSessionData, error),
+) bool {
+	if load == nil || !validResumeHex(ownership.TransferID, 16) ||
+		ownership.Status != "prepared" || ownership.Payload.FileIndex == 0 {
+		return false
+	}
+	checkpoint, data, err := load(ownership.TransferID)
+	if err != nil {
+		return false
+	}
+	return checkpoint.TransferID == ownership.TransferID &&
+		checkpoint.ExpiresAt.After(nowUTC()) &&
+		data.Role == ResumeRoleReceive &&
+		data.DestinationPath == ownership.DestinationPath &&
+		filepath.Clean(data.StageJournalPath) == filepath.Clean(journalPath)
+}
+
+func finishStageRecoveryForOwnership(journalPath, lockPath string, lock *windows.Handle, transferID string) error {
+	if err := finishStageRecovery(journalPath, lockPath, lock); err != nil {
+		return err
+	}
+	if validResumeHex(transferID, 16) {
+		if err := DeleteResumeSession(transferID); err != nil {
+			return ErrRecoveryPending
+		}
+	}
+	return nil
 }
 
 func finishStageRecovery(journalPath, lockPath string, lock *windows.Handle) error {
@@ -214,6 +258,10 @@ func validStageOwnership(ownership StageOwnership, journalPath string) bool {
 			ownership.Status != "partial" && ownership.Status != "published" ||
 		ownership.Destination.FileIndex == 0 || ownership.Stage.FileIndex == 0 ||
 		ownership.Destination.VolumeSerial != ownership.Stage.VolumeSerial ||
+		(ownership.TransferID != "" && (!validResumeHex(ownership.TransferID, 16) ||
+			ownership.Payload.FileIndex == 0 ||
+			ownership.Payload.VolumeSerial != ownership.Stage.VolumeSerial)) ||
+		(ownership.Payload.FileIndex != 0 && ownership.Payload.VolumeSerial != ownership.Stage.VolumeSerial) ||
 		len(ownership.MarkerNonce) != 32 {
 		return false
 	}

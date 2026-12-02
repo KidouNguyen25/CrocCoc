@@ -44,6 +44,31 @@ func (c *Coordinator) BeginReceive() (SessionSnapshot, error) {
 	return c.begin(true)
 }
 
+// BeginResume reuses the opaque ID from a protected checkpoint after process
+// restart. The ID is accepted only when it has the exact generated format.
+func (c *Coordinator) BeginResume(transferID string, receiving bool) (SessionSnapshot, error) {
+	if !validResumeHex(transferID, 16) {
+		return SessionSnapshot{}, ErrResumeCheckpoint
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.active != nil {
+		return SessionSnapshot{}, ErrBusy
+	}
+	snapshot := SessionSnapshot{
+		TransferID: transferID,
+		Revision:   1,
+		State:      Preparing,
+	}
+	c.active = &snapshot
+	c.recent = nil
+	c.receiving = receiving
+	c.offer = nil
+	c.decided = false
+	c.manifestDigest = [32]byte{}
+	return snapshot, nil
+}
+
 func (c *Coordinator) begin(receiving bool) (SessionSnapshot, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -163,6 +188,18 @@ func (c *Coordinator) TouchProgress(id string) (SessionSnapshot, bool) {
 	return cloneSessionSnapshot(*c.active), true
 }
 
+// ActiveSnapshot returns only the live session. It intentionally excludes
+// the recent terminal snapshot retained for compatibility by a single
+// Coordinator.
+func (c *Coordinator) ActiveSnapshot() (SessionSnapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.active == nil {
+		return SessionSnapshot{}, false
+	}
+	return cloneSessionSnapshot(*c.active), true
+}
+
 // Snapshot reads the live session or most recently released terminal session.
 func (c *Coordinator) Snapshot(id string) (SessionSnapshot, bool) {
 	c.mu.Lock()
@@ -182,7 +219,7 @@ func (c *Coordinator) Release(id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.active == nil || c.active.TransferID != id ||
-		!IsTerminal(c.active.State) {
+		!IsTerminal(c.active.State) || c.active.CleanupPending {
 		return false
 	}
 	snapshot := cloneSessionSnapshot(*c.active)

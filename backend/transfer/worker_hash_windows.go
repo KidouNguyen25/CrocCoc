@@ -2,4 +2,6 @@
 
 package transfer
 
-const PinnedWorkerSHA256 = "B4DF71324F38A1026F2C2F991149A3F17789F29E6C7B0B60C0D0081123F00334"
+// Pinned to the verified Go 1.27.4 Windows x64 worker built from the
+// repository's pinned Croc v11.6.4 commit and manifest-only patch.
+const PinnedWorkerSHA256 = "753C86CBBBF021A7070D69A47A233ED879939CED4C31C7C21D2A5D98EE30B5C4"

@@ -1,0 +1,124 @@
+name: Sign official release trust manifest
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version matching the selected v-prefixed release tag
+        required: true
+        type: string
+      zip_sha256:
+        description: Independently reviewed final release ZIP SHA-256
+        required: true
+        type: string
+      installer_sha256:
+        description: Independently reviewed final installer SHA-256
+        required: true
+        type: string
+      revoked:
+        description: Publish a signed revocation instead of active status
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: write
+  attestations: read
+  deployments: read
+concurrency:
+  group: croccoc-update-signing
+  cancel-in-progress: false
+jobs:
+  signing-environment:
+    runs-on: ubuntu-latest
+    permissions:
+      deployments: read
+    steps:
+      - name: Require a configured release-signing reviewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          count="$(gh api repos/KidouNguyen25/CrocCoc/environments/release-signing --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length')"
+          if [[ "$count" -lt 1 ]]; then echo 'Configure at least one required reviewer for the release-signing environment.'; exit 1; fi
+  sign:
+    needs: signing-environment
+    runs-on: windows-2025
+    environment: release-signing
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.21.0'
+      - name: Download and compare independently reviewed release bytes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          ZIP_SHA: ${{ inputs.zip_sha256 }}
+          INSTALLER_SHA: ${{ inputs.installer_sha256 }}
+        run: |
+          if ($env:GITHUB_REF -cne 'refs/heads/main') { throw 'Run signing actions only from reviewed main.' }
+          if ($env:VERSION -notmatch '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-(rc|mvp|beta)\.[1-9][0-9]*)?$') { throw 'Select a valid release version.' }
+          if ($env:ZIP_SHA -notmatch '^[a-fA-F0-9]{64}$' -or $env:INSTALLER_SHA -notmatch '^[a-fA-F0-9]{64}$') { throw 'Reviewed SHA-256 values required.' }
+          $name = "CrocCoc-$env:VERSION-win64"
+          New-Item -ItemType Directory -Path trust-output -ErrorAction Stop | Out-Null
+          gh release download "v$env:VERSION" --repo KidouNguyen25/CrocCoc --pattern "$name.zip" --pattern "$name-setup.exe" --dir trust-output
+          if ($LASTEXITCODE -ne 0) { throw 'Missing stable release assets.' }
+          $zipPath = "trust-output/$name.zip"
+          $installer = "trust-output/$name-setup.exe"
+          foreach ($file in @($zipPath, $installer)) {
+            $size = (Get-Item -LiteralPath $file).Length
+            if ($size -le 0 -or $size -gt 536870912) { throw 'Invalid release asset size.' }
+          }
+          if ((Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash -ine $env:ZIP_SHA -or (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine $env:INSTALLER_SHA) { throw 'Reviewed hash mismatch.' }
+          # Extract only the exact host file; never unpack arbitrary archive paths.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zipPath).Path)
+          try {
+            $hosts = @($zip.Entries | Where-Object { $_.FullName -ceq 'CrocCoc.exe' })
+            if ($hosts.Count -ne 1 -or $hosts[0].Length -le 0 -or $hosts[0].Length -gt 536870912) { throw 'Invalid host file.' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($hosts[0], (Join-Path (Resolve-Path trust-output).Path 'CrocCoc.exe'), $false)
+          } finally { $zip.Dispose() }
+      - name: Verify GitHub build provenance
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh attestation verify "trust-output/CrocCoc-$env:VERSION-win64.zip" --repo KidouNguyen25/CrocCoc
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP provenance verification failed.' }
+          gh attestation verify "trust-output/CrocCoc-$env:VERSION-win64-setup.exe" --repo KidouNguyen25/CrocCoc
+          if ($LASTEXITCODE -ne 0) { throw 'Installer provenance verification failed.' }
+      - name: Sign trust metadata only (not updater or Authenticode)
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+          REVOKED: ${{ inputs.revoked }}
+          CROCCOC_UPDATE_SIGNING_KEY: ${{ secrets.CROCCOC_UPDATE_SIGNING_KEY }}
+        run: |
+          $params = @('scripts/sign-release-trust.mjs', $env:VERSION, 'trust-output/CrocCoc.exe', "trust-output/CrocCoc-$env:VERSION-win64-setup.exe", 'trust-output/trust.json')
+          if ($env:REVOKED -eq 'true') { $params += '--revoked' }
+          node @params
+          if ($LASTEXITCODE -ne 0) { throw 'Trust signing failed.' }
+      - name: Verify signed manifest against final release bytes
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node scripts/verify-release-trust.mjs $env:VERSION trust-output/CrocCoc.exe "trust-output/CrocCoc-$env:VERSION-win64-setup.exe" trust-output/trust.json
+          if ($LASTEXITCODE -ne 0) { throw 'Signed trust verification failed.' }
+      - name: Publish signed trust manifest to the GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release upload "v$env:VERSION" trust-output/trust.json --repo KidouNguyen25/CrocCoc --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not publish signed trust manifest.' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-trust-${{ inputs.version }}
+          path: trust-output/trust.json
+          if-no-files-found: error
