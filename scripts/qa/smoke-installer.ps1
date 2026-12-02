@@ -1,6 +1,6 @@
 # Hosted CI only. Do not install or uninstall on a developer's workstation.
 param(
-    [Parameter(Mandatory=$true)][ValidatePattern('^\d+\.\d+\.\d+-(rc|mvp|beta)\.[1-9]\d*$')][string]$PackageVersion
+    [Parameter(Mandatory=$true)][ValidatePattern('^\d+\.\d+\.\d+(-(rc|mvp|beta)\.[1-9]\d*)?$')][string]$PackageVersion
 )
 $ErrorActionPreference = "Stop"
 if ($env:GITHUB_ACTIONS -ne "true" -or $env:RUNNER_ENVIRONMENT -ne "github-hosted" -or $env:OS -ne "Windows_NT") {
