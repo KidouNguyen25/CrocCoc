@@ -1,4 +1,5 @@
 import { describeTransferError } from '../utils/transferErrors.ts'
+import { ConnectionQR } from './ConnectionQR.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { estimateSpeed, pushSpeedSample, toSafeBytes } from '../utils/speed.ts'
 import type { SpeedSample } from '../utils/speed.ts'
@@ -180,6 +181,7 @@ export function TransferProgress({
           <p className="panel-note" style={{ margin: '4px 0 0' }}>
             Chia sẻ mã với người nhận. Quá trình truyền sẽ tự động bắt đầu khi người nhận kết nối.
           </p>
+          <ConnectionQR code={codeToShow} key={update.transferID} />
         </div>
       )}
 
