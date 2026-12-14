@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0 — Windows x64 (2026-12-15)
+
+### Product
+- Menu chuột phải Explorer "Gửi bằng CrocCoc" cho tệp và thư mục (tùy chọn khi cài đặt). Mục chọn chỉ vào danh sách xem trước; người dùng vẫn bấm gửi.
+- Hiển thị tốc độ và thời gian còn lại, ước tính từ tiến độ trong khoảng 8 giây gần nhất.
+- Lịch sử truyền được giữ giữa các lần chạy, chỉ lưu mã phiên nội bộ, hướng, trạng thái và thời điểm; không lưu mã kết nối, tên tệp hay đường dẫn. Có nút xóa lịch sử.
+- Mã QR cho mã kết nối, chỉ hiện khi người dùng yêu cầu.
+- Giao diện tiếng Anh và bộ chọn ngôn ngữ; tiếng Việt vẫn là mặc định.
+- Chạy nền trong khay hệ thống (tùy chọn, mặc định tắt): đóng cửa sổ chỉ ẩn ứng dụng, phiên truyền vẫn chạy.
+
+### Engineering
+- Workflow Windows QA chạy trên `main` và mọi pull request.
+- Installer smoke kiểm tra mục menu Explorer được tạo và gỡ.
+- Thêm phụ thuộc frontend `qrcode-generator` (MIT, không có phụ thuộc con).
+
+### Known limits
+- Các tính năng mới chưa được nghiệm thu trên nhiều máy Windows thật; Authenticode vẫn chưa có.
+- Chưa làm: tự đổi tên khi trùng tệp, hợp nhất thư mục, đường dẫn dài, giới hạn băng thông, danh bạ thiết bị tin cậy (dự kiến 0.4.0).
+
 ## 0.2.1-rc.1 — Windows x64 release candidate (2026-12-02)
 
 ### Product

@@ -27,6 +27,7 @@ CrocCoc là ứng dụng desktop mã nguồn mở sử dụng [croc](https://git
 - Theo dõi tiến độ và hủy phiên truyền.
 - Mã hóa đầu cuối theo giao thức Croc; không ghi đè tệp đã tồn tại.
 - Sử dụng relay công cộng mặc định hoặc relay riêng.
+- Menu chuột phải Explorer "Gửi bằng CrocCoc", mã QR cho mã kết nối, giao diện tiếng Việt/English, lịch sử truyền và chạy nền trong khay hệ thống (tùy chọn).
 
 ## Tải xuống
 
