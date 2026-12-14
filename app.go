@@ -21,6 +21,7 @@ type App struct {
 	ctx            context.Context
 	lastTransferID string
 	shellSend      shellSendQueue
+	tray           trayState
 	confirmClose   func(ctx context.Context, state transfer.State) bool
 }
 
@@ -271,8 +272,14 @@ func (a *App) beforeClose(ctx context.Context) bool {
 			state = transfer.Transferring
 		}
 	}
+	if a.tray.hideInsteadOfClose() {
+		// Keep running in the notification area; transfers continue.
+		a.hideToTray(ctx)
+		return true
+	}
 	if (state == transfer.Transferring || state == transfer.Finalizing) &&
 		!a.confirmActiveClose(ctx, state) {
+		a.cancelTrayQuit()
 		return true
 	}
 	a.shutdown()
@@ -319,6 +326,7 @@ func (a *App) confirmActiveClose(ctx context.Context, state transfer.State) bool
 
 func (a *App) shutdown() {
 	a.closeNotifications()
+	a.closeTray()
 	a.closeUpdates()
 	a.discovery.Disable()
 	if controller, ok := a.transfers.(transfer.EngineController); ok {

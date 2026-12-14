@@ -112,6 +112,8 @@ export function App() {
   const releaseCheckInFlight = useRef(false)
   const [notifyTransfers, setNotifyTransfers] = useState(() => readUpdatePreference(window.localStorage, 'croccoc.transferNotifications.v1'))
   const [notificationStatus, setNotificationStatus] = useState('')
+  const [runInTray, setRunInTray] = useState(() => { try { return window.localStorage.getItem('croccoc.runInTray.v1') === 'true' } catch { return false } })
+  const [trayStatus, setTrayStatus] = useState('')
   const [autoCheck, setAutoCheck] = useState(() => readUpdatePreference(window.localStorage, UPDATE_CHECK_SETTING))
   const [autoDownload, setAutoDownload] = useState(() => readUpdatePreference(window.localStorage, UPDATE_DOWNLOAD_SETTING))
   const [releaseVersion, setReleaseVersion] = useState('')
@@ -180,6 +182,19 @@ export function App() {
     })
     return () => { active = false }
   }, [runtimeReady, isDesktop, useMock, notifyTransfers])
+  useEffect(() => {
+    if (!runtimeReady || !isDesktop || useMock) return
+    const setTray = clientRef.current.setRunInTray
+    if (!setTray) return
+    let active = true
+    void setTray(runInTray, tr('Mở CrocCoc'), tr('Thoát')).then(ok => {
+      if (!active) return
+      setTrayStatus(runInTray && !ok ? tr('Không thể bật chạy nền trong khay hệ thống.') : '')
+    }).catch(() => {
+      if (active) setTrayStatus(runInTray ? tr('Không thể bật chạy nền trong khay hệ thống.') : '')
+    })
+    return () => { active = false }
+  }, [runtimeReady, isDesktop, useMock, runInTray, language])
   const mainRef = useRef<HTMLElement>(null)
   const previousRoute = useRef(route)
 
@@ -1158,6 +1173,17 @@ export function App() {
                           }} /> {tr('Thông báo Windows khi kết thúc phiên truyền')}
                         </label>
                         {notificationStatus && <p className="panel-note" role="status">{notificationStatus}</p>}
+                      </>
+                    )}
+                    {clientRef.current.setRunInTray && (
+                      <>
+                        <label style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '8px' }}>
+                          <input type="checkbox" checked={runInTray} onChange={e => {
+                            setRunInTray(e.target.checked)
+                            saveUpdatePreference(window.localStorage, 'croccoc.runInTray.v1', e.target.checked)
+                          }} /> {tr('Chạy nền trong khay hệ thống khi đóng cửa sổ')}
+                        </label>
+                        {trayStatus && <p className="panel-note" role="status">{trayStatus}</p>}
                       </>
                     )}
                     <label style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>

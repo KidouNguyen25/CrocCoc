@@ -8,6 +8,7 @@ interface WailsApp {
   GetRelaySettings?(): Promise<import('../transfer.ts').RelayConfiguration>
   SetRelaySettings?(mode: 'default' | 'private', address: string, password: string): Promise<void>
   SetNotificationsEnabled?(enabled: boolean): Promise<boolean>
+  SetRunInTray?(enabled: boolean, openLabel: string, quitLabel: string): Promise<boolean>
   InspectDroppedPaths?(paths: string[]): Promise<import('../transfer.ts').DroppedSource[]>
   TakePendingShellSend?(): Promise<string[]>
   ApplyUpdate?(version: string): Promise<void>
@@ -66,6 +67,7 @@ export function getDesktopClient(host: WailsHost = window as Window & WailsHost)
     } : undefined,
     setRelaySettings: binding.SetRelaySettings ? (mode, address, password) => binding.SetRelaySettings!(mode, address, password) : undefined,
     setNotificationsEnabled: binding.SetNotificationsEnabled ? enabled => binding.SetNotificationsEnabled!(enabled) : undefined,
+    setRunInTray: binding.SetRunInTray ? (enabled, openLabel, quitLabel) => binding.SetRunInTray!(enabled, openLabel, quitLabel) : undefined,
     inspectDroppedPaths: binding.InspectDroppedPaths ? paths => binding.InspectDroppedPaths!(paths) : undefined,
     subscribeFileDrop: runtime?.OnFileDrop && runtime.OnFileDropOff ? handler => {
       let active = true
