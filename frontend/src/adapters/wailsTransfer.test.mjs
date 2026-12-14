@@ -194,6 +194,50 @@ test('native file drop uses actual paths, ignores invalid and late events, and u
   assert.deepEqual(await client.inspectDroppedPaths(paths), paths.map(path => ({ path })))
 })
 
+test('Explorer context menu paths are pulled once, validated and stop after unsubscribe', async () => {
+  let pending = ['C:\\data\\file.txt']
+  const handlers = new Map()
+  const client = getDesktopClient({
+    go: { main: { App: { TakePendingShellSend: async () => { const out = pending; pending = []; return out } } } },
+    runtime: {
+      EventsOn: (event, fn) => { handlers.set(event, fn); return () => handlers.delete(event) },
+      OnFileDrop: () => {},
+      OnFileDropOff: () => {},
+    },
+  })
+  const received = []
+  const unsubscribe = client.subscribeFileDrop(p => received.push(p))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.deepEqual(received, [['C:\\data\\file.txt']])
+
+  pending = [42]
+  handlers.get('croccoc:shell-send')()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(received.length, 1, 'non-string paths are ignored')
+
+  pending = ['D:\\more']
+  handlers.get('croccoc:shell-send')()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.deepEqual(received[1], ['D:\\more'])
+
+  unsubscribe()
+  assert.equal(handlers.has('croccoc:shell-send'), false)
+
+  let notified = 0
+  const stop = client.subscribeShellSend(() => { notified++ })
+  handlers.get('croccoc:shell-send')()
+  assert.equal(notified, 1)
+  stop()
+})
+
+test('without the host binding the context menu subscription is not offered', () => {
+  const client = getDesktopClient({
+    go: { main: { App: {} } },
+    runtime: { EventsOn: () => () => {}, OnFileDrop: () => {}, OnFileDropOff: () => {} },
+  })
+  assert.equal(client.subscribeShellSend, undefined)
+})
+
 test('relay settings expose only public config and pass an explicit save', async () => {
   const calls = []
   const client = getDesktopClient({

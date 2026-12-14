@@ -20,6 +20,7 @@ type App struct {
 	mu             sync.RWMutex
 	ctx            context.Context
 	lastTransferID string
+	shellSend      shellSendQueue
 	confirmClose   func(ctx context.Context, state transfer.State) bool
 }
 

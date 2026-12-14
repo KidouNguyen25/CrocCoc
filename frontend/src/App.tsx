@@ -453,6 +453,15 @@ export function App() {
     if (nextRoute !== blockedRoute) window.location.hash = nextRoute
   }
 
+  // "Send with CrocCoc" in Explorer: show the send screen, which then previews the files.
+  const subscribeShellSend = clientRef.current.subscribeShellSend
+  useEffect(() => {
+    if (!runtimeReady || !isDesktop || useMock || !subscribeShellSend) return
+    return subscribeShellSend(() => {
+      if (blockedRoute !== 'gui') window.location.hash = 'gui'
+    })
+  }, [runtimeReady, isDesktop, useMock, subscribeShellSend, blockedRoute])
+
   const handleResumeTransfer = async (resumeSession: ResumeSessionSummary) => {
     if (!clientRef.current.resumeTransfer) {
       setAppError(tr('Engine hiện tại chưa hỗ trợ khôi phục phiên đã lưu.'))

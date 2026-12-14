@@ -9,6 +9,7 @@ interface WailsApp {
   SetRelaySettings?(mode: 'default' | 'private', address: string, password: string): Promise<void>
   SetNotificationsEnabled?(enabled: boolean): Promise<boolean>
   InspectDroppedPaths?(paths: string[]): Promise<import('../transfer.ts').DroppedSource[]>
+  TakePendingShellSend?(): Promise<string[]>
   ApplyUpdate?(version: string): Promise<void>
   PrepareUpdate?(version: string): Promise<import('../transfer.ts').UpdatePreparation>
   StartSend(paths: string[]): Promise<string>
@@ -32,6 +33,8 @@ interface WailsHost {
     OnFileDropOff?: () => void
   }
 }
+
+const SHELL_SEND_EVENT = 'croccoc:shell-send'
 
 // Mocking is a development-only choice, never an implicit production fallback.
 export function resolveRuntimeMode(
@@ -66,11 +69,27 @@ export function getDesktopClient(host: WailsHost = window as Window & WailsHost)
     inspectDroppedPaths: binding.InspectDroppedPaths ? paths => binding.InspectDroppedPaths!(paths) : undefined,
     subscribeFileDrop: runtime?.OnFileDrop && runtime.OnFileDropOff ? handler => {
       let active = true
+      const validPaths = (paths: unknown): paths is string[] =>
+        Array.isArray(paths) && paths.length > 0 && paths.every(p => typeof p === 'string')
       runtime.OnFileDrop!((_x, _y, paths) => {
-        if (active && Array.isArray(paths) && paths.length && paths.every(p => typeof p === 'string')) handler(paths)
+        if (active && validPaths(paths)) handler(paths)
       }, true)
-      return () => { active = false; runtime.OnFileDropOff!() }
+      // Paths from the Explorer context menu use the same preview and checks as a drop.
+      const takePending = () => {
+        if (!active || !binding.TakePendingShellSend) return
+        void binding.TakePendingShellSend().then(paths => {
+          if (active && validPaths(paths)) handler(paths)
+        }).catch(() => undefined)
+      }
+      const stopShell = binding.TakePendingShellSend
+        ? (eventsOn.call(runtime, SHELL_SEND_EVENT, takePending as unknown as (update: TransferUpdate) => void))
+        : undefined
+      takePending()
+      return () => { active = false; stopShell?.(); runtime.OnFileDropOff!() }
     } : undefined,
+    subscribeShellSend: binding.TakePendingShellSend
+      ? handler => eventsOn.call(runtime, SHELL_SEND_EVENT, handler as unknown as (update: TransferUpdate) => void)
+      : undefined,
     getCrocInfo: async () => {
       const info = await binding.GetCrocInfo()
       return {

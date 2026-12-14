@@ -97,8 +97,10 @@ export function SendPanel({
     if (hidden || busy || !subscribeFileDrop || !inspectDroppedPaths) return
     let active = true
     let inspecting = false
-    const unsubscribe = subscribeFileDrop(paths => {
-      if (!active || inspecting) return
+    // Paths that arrive while a preview is running (for example several Explorer
+    // launches at once) wait for the next round instead of being lost.
+    let queued: string[] = []
+    const inspect = (paths: string[]) => {
       inspecting = true
       void inspectDroppedPaths(paths).then(sources => {
         if (!active) return
@@ -109,7 +111,22 @@ export function SendPanel({
         setErrorMsg(duplicate ? tr('Đã bỏ qua mục trùng đường dẫn hoặc tên gốc.') : '')
       }).catch(err => {
         if (active) setErrorMsg(describeTransferError(err, tr('Không thể đọc nguồn kéo thả.')))
-      }).finally(() => { inspecting = false })
+      }).finally(() => {
+        inspecting = false
+        if (active && queued.length > 0) {
+          const next = queued
+          queued = []
+          inspect(next)
+        }
+      })
+    }
+    const unsubscribe = subscribeFileDrop(paths => {
+      if (!active) return
+      if (inspecting) {
+        queued = [...queued, ...paths].slice(0, 256)
+        return
+      }
+      inspect(paths)
     })
     return () => { active = false; unsubscribe() }
   }, [hidden, busy, subscribeFileDrop, inspectDroppedPaths])

@@ -84,6 +84,8 @@ export interface TransferClient {
   setNotificationsEnabled?(enabled: boolean): Promise<boolean>
   inspectDroppedPaths?(paths: string[]): Promise<DroppedSource[]>
   subscribeFileDrop?(handler: (paths: string[]) => void): () => void
+  /** Called when Windows Explorer hands over files through the "Send with CrocCoc" menu. */
+  subscribeShellSend?(handler: () => void): () => void
   prepareUpdate?(version: string): Promise<UpdatePreparation>
   applyUpdate?(version: string): Promise<void>
   getCrocInfo(): Promise<CrocInfo>
