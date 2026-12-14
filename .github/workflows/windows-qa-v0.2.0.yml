@@ -2,7 +2,9 @@ name: CrocCoc Windows QA (v0.2.x)
 
 on:
   push:
-    branches: ['develop/v0.2.0', 'develop/v0.2.1']
+    branches: ['main', 'develop/v0.2.0', 'develop/v0.2.1']
+  pull_request:
+    branches: ['main']
   workflow_dispatch:
 
 permissions:
@@ -14,7 +16,6 @@ concurrency:
 
 jobs:
   windows-qa:
-    if: github.ref == 'refs/heads/develop/v0.2.0' || github.ref == 'refs/heads/develop/v0.2.1'
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
