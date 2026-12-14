@@ -7,6 +7,7 @@
 | [Yêu cầu](requirements.md) | Phạm vi, MVP và yêu cầu có mã | 29148 |
 | [Hợp đồng](transfer-contract.md) | Init so với IPC mục tiêu | 29148, 15289 |
 | [Kiến trúc](architecture.md) | Engine, staging, publish, hủy và ADR | 42010 |
+| [Hướng dẫn thuyết trình](presentation-guide.md) | Giải thích kiến trúc và tính năng 0.3.0 để trình bày | — |
 | [Mô hình đe dọa](threat-model.md) | Ranh giới, relay, kênh mã và rủi ro | 42010 |
 | [Xác minh](verification.md) | Ca và bằng chứng đã chạy | 29119-3 |
 | [Truy vết](traceability.md) | Yêu cầu → điểm thực hiện → ca | 29148, 29119-3 |
