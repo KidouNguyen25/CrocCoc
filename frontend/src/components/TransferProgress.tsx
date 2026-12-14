@@ -1,5 +1,7 @@
 import { describeTransferError } from '../utils/transferErrors.ts'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { estimateSpeed, pushSpeedSample, toSafeBytes } from '../utils/speed.ts'
+import type { SpeedSample } from '../utils/speed.ts'
 import type { TransferUpdate } from '../transfer.ts'
 import { isRunning } from '../transfer.ts'
 import {
@@ -32,6 +34,22 @@ export function TransferProgress({
 }: TransferProgressProps) {
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState('')
+  const [estimatedSpeed, setEstimatedSpeed] = useState<number>()
+  const speedRef = useRef<{ id?: string; samples: SpeedSample[] }>({ samples: [] })
+
+  // The host does not report a rate, so estimate it from successive progress updates.
+  useEffect(() => {
+    const id = update?.transferID
+    if (speedRef.current.id !== id) {
+      speedRef.current = { id, samples: [] }
+      setEstimatedSpeed(undefined)
+    }
+    if (update?.state !== 'TRANSFERRING') return
+    const bytes = toSafeBytes(update.bytesTransferred)
+    if (bytes === undefined) return
+    speedRef.current.samples = pushSpeedSample(speedRef.current.samples, Date.now(), bytes)
+    setEstimatedSpeed(estimateSpeed(speedRef.current.samples))
+  }, [update])
 
   if (!update || update.state === 'IDLE') return null
 
@@ -51,7 +69,8 @@ export function TransferProgress({
   const computedProgress = computeProgressPercent(bytesTransferred, bytesTotal) ?? (!isDesktop && typeof progress === 'number' && Number.isFinite(progress) && progress >= 0 && progress <= 100 ? progress : undefined)
   const active = isRunning(state)
   const codeToShow = update.connectionCode || connectionCode
-  const eta = calculateETA(bytesTransferred, bytesTotal, bytesPerSecond)
+  const speed = bytesPerSecond ?? (state === 'TRANSFERRING' ? estimatedSpeed : undefined)
+  const eta = state === 'TRANSFERRING' ? calculateETA(bytesTransferred, bytesTotal, speed) : ''
 
   const handleCopyCode = async () => {
     if (!codeToShow) return
@@ -143,8 +162,8 @@ export function TransferProgress({
               {computedProgress !== undefined && ` (${Math.round(computedProgress)}%)`}
             </span>
           )}
-          {bytesPerSecond !== undefined && bytesPerSecond > 0 && (
-            <span>Tốc độ: {formatSpeed(bytesPerSecond)}</span>
+          {speed !== undefined && speed > 0 && (
+            <span>Tốc độ: {formatSpeed(speed)}</span>
           )}
           {eta && <span>Còn ~{eta}</span>}
         </div>
