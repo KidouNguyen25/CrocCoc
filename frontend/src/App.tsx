@@ -23,6 +23,7 @@ import { ReleaseTrustPanel, useReleaseTrust } from './components/ReleaseTrust.ts
 import { StoreVerificationPanel, useStoreVerification } from './components/StoreVerification.tsx'
 import { ReceivePanel } from './components/ReceivePanel.tsx'
 import { STATE_LABELS } from './utils/formatters.ts'
+import { loadHistory, saveHistory, isFinishedState } from './utils/history.ts'
 import packageInfo from '../package.json'
 
 const RELEASES_URL = 'https://github.com/KidouNguyen25/CrocCoc/releases'
@@ -41,6 +42,23 @@ export interface SessionHistoryItem {
   timestamp: string
   status: string
   statusText: string
+  /** ISO time the session was first seen, used to keep history between runs. */
+  at?: string
+  /** True for entries loaded from a previous run; they can no longer be opened or cancelled. */
+  restored?: boolean
+}
+
+function restoreHistory(): SessionHistoryItem[] {
+  return loadHistory(window.localStorage).map((item) => {
+    const finished = isFinishedState(item.status)
+    return {
+      id: item.id, direction: item.direction, mock: false, label: item.label, code: '',
+      timestamp: new Date(item.at).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }),
+      status: finished ? item.status : 'FAILED',
+      statusText: finished ? (STATE_LABELS[item.status as keyof typeof STATE_LABELS] || item.status) : 'Bị gián đoạn',
+      at: item.at, restored: true,
+    }
+  })
 }
 
 type SessionMeta = Pick<SessionHistoryItem, 'direction' | 'label' | 'mock'> & { destination: string }
@@ -77,7 +95,7 @@ export function App() {
   const [trackingError, setTrackingError] = useState('')
   const [forceResetAvailable, setForceResetAvailable] = useState(false)
   const [appError, setAppError] = useState('')
-  const [sessions, setSessions] = useState<SessionHistoryItem[]>([])
+  const [sessions, setSessions] = useState<SessionHistoryItem[]>(restoreHistory)
   const [resumeSessions, setResumeSessions] = useState<ResumeSessionSummary[]>([])
   const [resumeLoading, setResumeLoading] = useState(false)
   const [resumeError, setResumeError] = useState('')
@@ -175,9 +193,19 @@ export function App() {
       }
       return [{
         id: transferID, direction: meta.direction, mock: meta.mock, label: meta.label,
-        code: sampleCode, timestamp: timeStr, status: state, statusText,
-      }, ...prev].slice(0, 32)
+        code: sampleCode, timestamp: timeStr, status: state, statusText, at: new Date().toISOString(),
+      }, ...prev].slice(0, 100)
     })
+  }
+
+  useEffect(() => {
+    saveHistory(window.localStorage, sessions.filter(item => !item.mock && item.at).map(item => ({
+      id: item.id, direction: item.direction, label: item.label, at: item.at as string, status: item.status,
+    })))
+  }, [sessions])
+
+  const clearFinishedHistory = () => {
+    setSessions(prev => prev.filter(item => !item.restored && !isFinishedState(item.status)))
   }
 
   async function refreshResumeSessions() {
@@ -956,6 +984,11 @@ export function App() {
                   <span className="state" id="history-count">
                     {sessions.length} phiên
                   </span>
+                  {sessions.some(item => item.restored || isFinishedState(item.status)) && (
+                    <button type="button" className="button secondary" onClick={clearFinishedHistory}>
+                      Xóa lịch sử
+                    </button>
+                  )}
                 </div>
 
                 {sessions.length === 0 ? (
@@ -984,14 +1017,16 @@ export function App() {
                           <span className={`session-badge badge-${item.status.toLowerCase()}`}>
                             {item.statusText}
                           </span>
-                          <button
-                            type="button"
-                            className="button secondary"
-                            aria-current={selectedTransferID === item.id ? 'true' : undefined}
-                            onClick={() => selectTransfer(item.id)}
-                          >
-                            Mở phiên
-                          </button>
+                          {!item.restored && (
+                            <button
+                              type="button"
+                              className="button secondary"
+                              aria-current={selectedTransferID === item.id ? 'true' : undefined}
+                              onClick={() => selectTransfer(item.id)}
+                            >
+                              Mở phiên
+                            </button>
+                          )}
                           {transferUpdates[item.id] && isRunning(transferUpdates[item.id].state) && (
                             <button type="button" className="button danger" onClick={() => void handleCancel(item.id)}>
                               Hủy
