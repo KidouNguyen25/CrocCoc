@@ -4,6 +4,7 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $files = @(
     "scripts/build-release.ps1",
     "scripts/build-installer.ps1",
+    "scripts/build-store-msix.ps1",
     "scripts/verify-release.ps1",
     "scripts/qa/check-release-scripts.ps1",
     "scripts/qa/smoke-installer.ps1",

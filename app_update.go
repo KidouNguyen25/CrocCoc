@@ -12,6 +12,7 @@ import (
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"croccoc/backend/storeauth"
 	"croccoc/backend/transfer"
 	"croccoc/backend/updater"
 )
@@ -58,6 +59,9 @@ func localUpdateVersion() string {
 // PrepareUpdate stages an authenticated installer only. No execution is
 // permitted by this API. Missing release trust fails closed before networking.
 func (a *App) PrepareUpdate(version string) (UpdatePreparation, error) {
+	if storeauth.IsCrocCocStorePackage() {
+		return UpdatePreparation{State: "managed_by_store"}, nil
+	}
 	key, err := hex.DecodeString(strings.TrimSpace(updatePublicKeyHex))
 	if err != nil || len(key) != ed25519.PublicKeySize || runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
 		return UpdatePreparation{State: "unconfigured"}, nil
@@ -123,6 +127,9 @@ func (a *App) closeUpdates() {
 // ApplyUpdate requires an explicit confirmation in the UI. Admission is
 // locked while handing off to the helper; shutdown must not remove its copy.
 func (a *App) ApplyUpdate(version string) error {
+	if storeauth.IsCrocCocStorePackage() {
+		return updater.ErrUnsupportedInstall
+	}
 	if !automaticInstallEnabled {
 		return updater.ErrUnsupportedInstall
 	}

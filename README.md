@@ -52,7 +52,7 @@ Các gói sẽ được cung cấp tại [GitHub Releases](https://github.com/Ki
 
 Nội dung tệp được mã hóa giữa hai đầu truyền. Relay vẫn có thể quan sát metadata mạng như địa chỉ IP, thời điểm và lưu lượng. Relay công cộng do bên thứ ba vận hành nên tốc độ và khả năng kết nối có thể thay đổi.
 
-Để cấu hình relay riêng, đặt đồng thời `CROCCOC_RELAY_ADDRESS` và `CROCCOC_RELAY_PASSWORD` trước khi khởi chạy. Ứng dụng từ chối khởi tạo engine nếu chỉ đặt một biến, thay vì tự chuyển về relay công cộng.
+Có thể chọn relay công cộng hoặc relay riêng trong phần cài đặt relay của ứng dụng; mật khẩu relay lưu bằng Windows Credential Manager. Ngoài ra có thể đặt biến môi trường (ghi đè và khóa phần cài đặt trong ứng dụng): đặt đồng thời `CROCCOC_RELAY_ADDRESS` và `CROCCOC_RELAY_PASSWORD` trước khi khởi chạy. Ứng dụng từ chối khởi tạo engine nếu chỉ đặt một biến, thay vì tự chuyển về relay công cộng.
 
 Xem [hướng dẫn cấu hình relay và kiểm tra gói](docs/release-readme.txt) và [mô hình đe dọa](docs/threat-model.md).
 

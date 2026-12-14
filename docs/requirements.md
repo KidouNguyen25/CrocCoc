@@ -7,7 +7,7 @@ CrocCoc giúp một người gửi và một người nhận truyền tệp qua 
 ## Vạch cắt MVP
 
 - **MVP nội bộ:** Windows 11 x64, hai máy thử, một phiên, gửi tệp/thư mục thông thường, NTFS cục bộ, nhận có xác nhận, không ghi đè, hủy có phản hồi, kiểm SHA-256 qua relay thực. Giao diện tiếng Việt, Windows có WebView2. Chỉ mở truyền thật sau khi qua cổng kỹ thuật trong [kiến trúc](architecture.md).
-- **Chưa thuộc MVP nội bộ:** LAN, cấu hình relay, resume, tự đổi tên, hợp nhất thư mục, đa phiên, hỗ trợ đường dẫn dài, đo throughput và công bố chỉ tiêu hiệu năng. Nút sao chép, số liệu tăng dần và mở Explorer được bật khi khả năng tương ứng đã được kiểm. Luồng hiển thị và truyền mã thủ công vẫn dùng được khi chưa bật nút sao chép.
+- **Chưa thuộc MVP nội bộ:** LAN, cấu hình relay, resume, tự đổi tên, hợp nhất thư mục, đa phiên, hỗ trợ đường dẫn dài, đo throughput và công bố chỉ tiêu hiệu năng. LAN, cấu hình relay, resume và đa phiên đã được triển khai trong v0.2 (xem [tiến độ v0.2](roadmap-v0.2-progress.md)); phần còn lại vẫn ngoài phạm vi. Nút sao chép, số liệu tăng dần và mở Explorer được bật khi khả năng tương ứng đã được kiểm. Luồng hiển thị và truyền mã thủ công vẫn dùng được khi chưa bật nút sao chép.
 - **Phát hành công khai:** Có điều kiện riêng cho Windows 10/11 x64, WebView2, bảo mật phụ thuộc, gói cài và bằng chứng trên máy sạch. Mốc 25/12/2026 là tham chiếu lịch sử, không phải cam kết. Xem [phát hành](release.md).
 
 ## Yêu cầu chức năng
