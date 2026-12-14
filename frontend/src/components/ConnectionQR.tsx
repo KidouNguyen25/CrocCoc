@@ -1,3 +1,4 @@
+import { tr } from '../i18n.ts'
 import { useMemo, useState } from 'react'
 import { QR_QUIET_ZONE, qrMatrix, qrPath } from '../utils/qr.ts'
 
@@ -14,9 +15,9 @@ export function ConnectionQR({ code }: ConnectionQRProps) {
   return (
     <div className="qr-box">
       <button type="button" className="button secondary" aria-expanded={visible} onClick={() => setVisible(!visible)}>
-        {visible ? 'Ẩn mã QR' : 'Hiện mã QR'}
+        {visible ? tr('Ẩn mã QR') : tr('Hiện mã QR')}
       </button>
-      {visible && !matrix && <p className="panel-note">Không thể tạo mã QR cho mã này.</p>}
+      {visible && !matrix && <p className="panel-note">{tr('Không thể tạo mã QR cho mã này.')}</p>}
       {matrix && (
         <>
           <svg
@@ -25,13 +26,13 @@ export function ConnectionQR({ code }: ConnectionQRProps) {
             width="192"
             height="192"
             role="img"
-            aria-label="Mã QR chứa mã kết nối"
+            aria-label={tr('Mã QR chứa mã kết nối')}
             shapeRendering="crispEdges"
           >
             <rect width={size} height={size} fill="#ffffff" />
             <path d={qrPath(matrix)} fill="#000000" />
           </svg>
-          <p className="panel-note">Quét bằng điện thoại để đọc mã, rồi nhập vào máy nhận. Mã QR chứa mã kết nối, đừng chia sẻ công khai.</p>
+          <p className="panel-note">{tr('Quét bằng điện thoại để đọc mã, rồi nhập vào máy nhận. Mã QR chứa mã kết nối, đừng chia sẻ công khai.')}</p>
         </>
       )}
     </div>

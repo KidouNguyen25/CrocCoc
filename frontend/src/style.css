@@ -1092,3 +1092,19 @@ main {
   max-width: 100%;
   height: auto;
 }
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.language-switch {
+  padding: 4px 8px;
+  border: 1px solid var(--rule);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+}

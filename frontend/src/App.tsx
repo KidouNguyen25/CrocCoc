@@ -1,3 +1,4 @@
+import { tr, locale, useLanguage } from './i18n.ts'
 import { scheduleUpdateChecks, readUpdatePreference, saveUpdatePreference, UPDATE_CHECK_SETTING, UPDATE_DOWNLOAD_SETTING } from './utils/updateSchedule.ts'
 import { checkLatestRelease } from './utils/releaseCheck.ts'
 import { describeTransferError } from './utils/transferErrors.ts'
@@ -53,9 +54,9 @@ function restoreHistory(): SessionHistoryItem[] {
     const finished = isFinishedState(item.status)
     return {
       id: item.id, direction: item.direction, mock: false, label: item.label, code: '',
-      timestamp: new Date(item.at).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }),
+      timestamp: new Date(item.at).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }),
       status: finished ? item.status : 'FAILED',
-      statusText: finished ? (STATE_LABELS[item.status as keyof typeof STATE_LABELS] || item.status) : 'Bị gián đoạn',
+      statusText: finished ? (STATE_LABELS[item.status as keyof typeof STATE_LABELS] || item.status) : tr('Bị gián đoạn'),
       at: item.at, restored: true,
     }
   })
@@ -64,6 +65,10 @@ function restoreHistory(): SessionHistoryItem[] {
 type SessionMeta = Pick<SessionHistoryItem, 'direction' | 'label' | 'mock'> & { destination: string }
 
 export function App() {
+  const language = useLanguage()
+  useEffect(() => {
+    document.documentElement.lang = language
+  }, [language])
   const [route, setRoute] = useState<AppRoute>('gui')
   const [hasDesktopRuntime, setHasDesktopRuntime] = useState(false)
   const [isDesktop, setIsDesktop] = useState(false)
@@ -84,7 +89,7 @@ export function App() {
   const sessionMetaRef = useRef(new Map<string, SessionMeta>())
   const snapshotFailuresRef = useRef(new Map<string, number>())
   const [crocInfo, setCrocInfo] = useState<CrocInfo>()
-  const [hostTitle, setHostTitle] = useState('Đang khởi tạo...')
+  const [hostTitle, setHostTitle] = useState(tr('Đang khởi tạo...'))
   const [update, setUpdate] = useState<TransferUpdate>()
   const [transferUpdates, setTransferUpdates] = useState<Record<string, TransferUpdate>>({})
   const [selectedTransferID, setSelectedTransferID] = useState<string>()
@@ -123,36 +128,36 @@ export function App() {
       setReleaseAvailable(false)
       setReleaseVersion('')
       setReleaseMessage(isStorePackage
-        ? 'Bản Microsoft Store nhận cập nhật tự động qua Microsoft Store. CrocCoc không dùng bộ cập nhật EXE/ZIP cho kênh này.'
-        : 'Đây là gói MSIX khác kênh Store CrocCoc đã đăng ký. Hãy cập nhật qua nguồn quản lý gói đã cài đặt ứng dụng.')
+        ? tr('Bản Microsoft Store nhận cập nhật tự động qua Microsoft Store. CrocCoc không dùng bộ cập nhật EXE/ZIP cho kênh này.')
+        : tr('Đây là gói MSIX khác kênh Store CrocCoc đã đăng ký. Hãy cập nhật qua nguồn quản lý gói đã cài đặt ứng dụng.'))
       return
     }
     if (isDesktop && !useMock && !storeVerification.result) {
-      if (!automatic) setReleaseMessage('Đang xác minh kênh phân phối trước khi kiểm tra cập nhật…')
+      if (!automatic) setReleaseMessage(tr('Đang xác minh kênh phân phối trước khi kiểm tra cập nhật…'))
       return
     }
     if (releaseCheckInFlight.current) return
     releaseCheckInFlight.current = true
     setCheckingRelease(true)
-    if (!automatic) setReleaseMessage('Đang kiểm tra phiên bản ổn định trên GitHub...')
+    if (!automatic) setReleaseMessage(tr('Đang kiểm tra phiên bản ổn định trên GitHub...'))
     try {
       const result = await checkLatestRelease(packageInfo.version)
       if (result.state === 'available') {
         setReleaseAvailable(true)
         setReleaseVersion(result.version)
         setReleaseCheckEpoch(epoch => epoch + 1)
-        setReleaseMessage(`Đã có CrocCoc v${result.version}. Xem bản phát hành chính thức để tải xuống.`)
+        setReleaseMessage(tr(`Đã có CrocCoc v${result.version}. Xem bản phát hành chính thức để tải xuống.`))
       } else if (result.state === 'current') {
         setReleaseAvailable(false)
         setReleaseVersion('')
-        setReleaseMessage(`Bạn đang dùng phiên bản mới nhất hoặc mới hơn bản ổn định v${result.version}.`)
+        setReleaseMessage(tr(`Bạn đang dùng phiên bản mới nhất hoặc mới hơn bản ổn định v${result.version}.`))
       } else {
         setReleaseAvailable(false)
         setReleaseVersion('')
-        setReleaseMessage('Chưa tìm thấy bản phát hành ổn định. Bạn có thể xem các bản thử nghiệm trên GitHub.')
+        setReleaseMessage(tr('Chưa tìm thấy bản phát hành ổn định. Bạn có thể xem các bản thử nghiệm trên GitHub.'))
       }
     } catch {
-      if (!automatic) setReleaseMessage('Chưa thể kiểm tra cập nhật. Hãy kiểm tra kết nối mạng và thử lại.')
+      if (!automatic) setReleaseMessage(tr('Chưa thể kiểm tra cập nhật. Hãy kiểm tra kết nối mạng và thử lại.'))
     } finally {
       releaseCheckInFlight.current = false
       setCheckingRelease(false)
@@ -169,9 +174,9 @@ export function App() {
     if (!setEnabled) return
     let active = true
     void setEnabled(notifyTransfers).then(supported => {
-      if (active) setNotificationStatus(supported ? '' : 'Thông báo hệ điều hành chưa được hỗ trợ.')
+      if (active) setNotificationStatus(supported ? '' : tr('Thông báo hệ điều hành chưa được hỗ trợ.'))
     }).catch(() => {
-      if (active) setNotificationStatus('Không thể cập nhật cài đặt thông báo.')
+      if (active) setNotificationStatus(tr('Không thể cập nhật cài đặt thông báo.'))
     })
     return () => { active = false }
   }, [runtimeReady, isDesktop, useMock, notifyTransfers])
@@ -182,7 +187,7 @@ export function App() {
     const meta = sessionMetaRef.current.get(transferID)
     if (!meta) return
     const sampleCode = meta.mock ? code : ''
-    const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+    const timeStr = new Date().toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
     setSessions(prev => {
       const existingIdx = prev.findIndex(session => session.id === transferID && session.mock === meta.mock)
       const statusText = STATE_LABELS[state as keyof typeof STATE_LABELS] || state
@@ -221,7 +226,7 @@ export function App() {
       setResumeSessions(Array.isArray(available) ? available : [])
       setResumeError('')
     } catch {
-      setResumeError('Không thể đọc danh sách phiên có thể tiếp tục.')
+      setResumeError(tr('Không thể đọc danh sách phiên có thể tiếp tục.'))
     } finally {
       setResumeLoading(false)
     }
@@ -296,42 +301,42 @@ export function App() {
     const mode = resolveRuntimeMode(Boolean(desktop), Boolean(host.go || host.runtime), import.meta.env.DEV, useMock)
     if (mode === 'unavailable') {
       setIsDesktop(true)
-      setCrocInfo({ available: false, message: 'ENGINE_UNAVAILABLE: Thiếu kết nối Wails IPC.' })
-      setHostTitle('Ứng dụng desktop · Lỗi kết nối Wails')
-      setAppError('Không thể kết nối ứng dụng desktop. Hãy mở lại CrocCoc.')
+      setCrocInfo({ available: false, message: tr('ENGINE_UNAVAILABLE: Thiếu kết nối Wails IPC.') })
+      setHostTitle(tr('Ứng dụng desktop · Lỗi kết nối Wails'))
+      setAppError(tr('Không thể kết nối ứng dụng desktop. Hãy mở lại CrocCoc.'))
       return
     }
     if (desktop && mode === 'desktop') {
       setIsDesktop(true)
       clientRef.current = desktop
-      setHostTitle('Ứng dụng desktop (Wails IPC)')
+      setHostTitle(tr('Ứng dụng desktop (Wails IPC)'))
       desktop.getCrocInfo().then(
         (info) => {
           if (disposed) return
           setCrocInfo(info)
           setRuntimeReady(info.available)
           if (!info.available) {
-            setHostTitle(info.message ? `Ứng dụng desktop · ${describeTransferError(info.message, 'Chưa phát hiện Croc')}` : 'Ứng dụng desktop · Chưa phát hiện Croc')
+            setHostTitle(info.message ? tr(`Ứng dụng desktop · ${describeTransferError(info.message, 'Chưa phát hiện Croc')}`) : tr('Ứng dụng desktop · Chưa phát hiện Croc'))
           } else if (info.relayLabel) {
-            setHostTitle(`Ứng dụng desktop (Wails IPC) · ${info.relayLabel}`)
+            setHostTitle(tr(`Ứng dụng desktop (Wails IPC) · ${info.relayLabel}`))
           }
         },
         () => {
           if (disposed) return
-          setCrocInfo({ available: false, message: 'Không thể kết nối Croc engine.' })
-          setHostTitle('Ứng dụng desktop · Lỗi kiểm tra Croc')
+          setCrocInfo({ available: false, message: tr('Không thể kết nối Croc engine.') })
+          setHostTitle(tr('Ứng dụng desktop · Lỗi kiểm tra Croc'))
         },
       )
     } else {
       setIsDesktop(false)
       clientRef.current = mockClient
-      setHostTitle(useMock ? 'Chế độ mô phỏng thủ công' : 'Bản xem trước trình duyệt (Mock)')
+      setHostTitle(useMock ? tr('Chế độ mô phỏng thủ công') : tr('Bản xem trước trình duyệt (Mock)'))
       mockClient.getCrocInfo().then((info) => {
         if (disposed) return
         setCrocInfo(info)
         setRuntimeReady(true)
       }, () => {
-        if (!disposed) setAppError('Không thể khởi tạo bản xem trước.')
+        if (!disposed) setAppError(tr('Không thể khởi tạo bản xem trước.'))
       })
     }
 
@@ -363,35 +368,35 @@ export function App() {
   async function prepareRelease(version: string) {
     if (isPackagedApp) {
       setUpdatePreparation(isStorePackage
-        ? 'Bản Microsoft Store được cập nhật tự động qua Microsoft Store.'
-        : 'Gói MSIX này phải được cập nhật qua nguồn quản lý gói đã cài đặt ứng dụng.')
+        ? tr('Bản Microsoft Store được cập nhật tự động qua Microsoft Store.')
+        : tr('Gói MSIX này phải được cập nhật qua nguồn quản lý gói đã cài đặt ứng dụng.'))
       return
     }
     if (!version || busy || transferBusy || preparingUpdate.current) return
     const prepare = clientRef.current.prepareUpdate
     if (!prepare) {
-      setUpdatePreparation('Bộ tải bản cập nhật chưa khả dụng.')
+      setUpdatePreparation(tr('Bộ tải bản cập nhật chưa khả dụng.'))
       return
     }
     preparingUpdate.current = true
-    setUpdatePreparation('Đang tải và xác minh bản cập nhật…')
+    setUpdatePreparation(tr('Đang tải và xác minh bản cập nhật…'))
     try {
       const result = await prepare(version)
       if (result.state === 'managed_by_store') {
-        setUpdatePreparation('Bản Microsoft Store được cập nhật tự động qua Microsoft Store.')
+        setUpdatePreparation(tr('Bản Microsoft Store được cập nhật tự động qua Microsoft Store.'))
       } else if (result.state === 'ready' && result.version === version) {
         setInstallableVersion(result.canInstall ? version : '')
         setUpdatePreparation(result.canInstall
-          ? 'Bản cập nhật đã sẵn sàng. Ứng dụng sẽ khởi động lại sau khi cài.'
-          : 'Gói đã xác minh. Tự cài đặt đang chờ nghiệm thu Windows.')
+          ? tr('Bản cập nhật đã sẵn sàng. Ứng dụng sẽ khởi động lại sau khi cài.')
+          : tr('Gói đã xác minh. Tự cài đặt đang chờ nghiệm thu Windows.'))
       } else if (result.state === 'unconfigured') {
-        setUpdatePreparation('Chưa cấu hình khóa ký phát hành. Chỉ thông báo bản mới; không tự tải hoặc chạy gói chưa xác minh.')
+        setUpdatePreparation(tr('Chưa cấu hình khóa ký phát hành. Chỉ thông báo bản mới; không tự tải hoặc chạy gói chưa xác minh.'))
       } else {
         attemptedUpdate.current = ''
-        setUpdatePreparation('Chưa thể chuẩn bị cập nhật khi phiên truyền còn hoạt động.')
+        setUpdatePreparation(tr('Chưa thể chuẩn bị cập nhật khi phiên truyền còn hoạt động.'))
       }
     } catch {
-      setUpdatePreparation('Không thể tải hoặc xác minh bản cập nhật. Có thể thử lại trong phần thông tin phiên bản.')
+      setUpdatePreparation(tr('Không thể tải hoặc xác minh bản cập nhật. Có thể thử lại trong phần thông tin phiên bản.'))
     } finally {
       preparingUpdate.current = false
     }
@@ -399,13 +404,13 @@ export function App() {
 
   async function installPreparedUpdate() {
     if (isPackagedApp || busy || transferBusy || installingUpdate || installableVersion !== releaseVersion || !clientRef.current.applyUpdate) return
-    if (!window.confirm('Cập nhật CrocCoc và khởi động lại?')) return
+    if (!window.confirm(tr('Cập nhật CrocCoc và khởi động lại?'))) return
     setInstallingUpdate(true)
     try {
       await clientRef.current.applyUpdate(releaseVersion)
     } catch {
       setInstallingUpdate(false)
-      setUpdatePreparation('Không thể bắt đầu cập nhật. Phiên bản hiện tại vẫn được giữ.')
+      setUpdatePreparation(tr('Không thể bắt đầu cập nhật. Phiên bản hiện tại vẫn được giữ.'))
     }
   }
 
@@ -442,7 +447,7 @@ export function App() {
       heading.focus({ preventScroll: true })
       mainRef.current?.scrollTo({ top: 0, behavior: 'auto' })
     }
-  }, [route])
+  }, [route, language])
 
   const changeRoute = (nextRoute: AppRoute) => {
     if (nextRoute !== blockedRoute) window.location.hash = nextRoute
@@ -450,7 +455,7 @@ export function App() {
 
   const handleResumeTransfer = async (resumeSession: ResumeSessionSummary) => {
     if (!clientRef.current.resumeTransfer) {
-      setAppError('Engine hiện tại chưa hỗ trợ khôi phục phiên đã lưu.')
+      setAppError(tr('Engine hiện tại chưa hỗ trợ khôi phục phiên đã lưu.'))
       return
     }
     setResumingTransferID(resumeSession.transferID)
@@ -461,11 +466,11 @@ export function App() {
     try {
       await beginTransfer(
         () => clientRef.current.resumeTransfer!(resumeSession.transferID),
-        'Không thể khôi phục phiên truyền đã lưu.',
+        tr('Không thể khôi phục phiên truyền đã lưu.'),
         resumeSession.role,
         resumeSession.role === 'send'
-          ? `Tiếp tục gửi ${resumeSession.fileCount} mục`
-          : `Tiếp tục nhận ${resumeSession.fileCount} mục`,
+          ? tr(`Tiếp tục gửi ${resumeSession.fileCount} mục`)
+          : tr(`Tiếp tục nhận ${resumeSession.fileCount} mục`),
         '',
       )
       changeRoute(resumeSession.role === 'send' ? 'gui' : 'nhan')
@@ -521,7 +526,7 @@ export function App() {
           setTrackingLost(true)
           setBackendMissing(true)
           setForceResetAvailable(true)
-          setTrackingError('Backend không còn lưu phiên này; chưa xác định truyền thành công hay thất bại. Hãy kiểm tra thư mục gửi/nhận trước khi đặt lại giao diện.')
+          setTrackingError(tr('Backend không còn lưu phiên này; chưa xác định truyền thành công hay thất bại. Hãy kiểm tra thư mục gửi/nhận trước khi đặt lại giao diện.'))
           return { lost: true, backendMissing: true }
         }
         return noChange
@@ -564,7 +569,7 @@ export function App() {
     destination = '',
   ) => {
     if (!runtimeReady || installingUpdate || pendingStartsRef.current >= 4) {
-      throw new Error('Chưa sẵn sàng bắt đầu phiên truyền hoặc đã đạt giới hạn chuẩn bị.')
+      throw new Error(tr('Chưa sẵn sàng bắt đầu phiên truyền hoặc đã đạt giới hạn chuẩn bị.'))
     }
     pendingStartsRef.current++
     setPending(true)
@@ -603,37 +608,37 @@ export function App() {
   const handleStartSend = (paths: string[]) =>
     beginTransfer(
       () => clientRef.current.startSend(paths),
-      'Lỗi khi bắt đầu phiên gửi.',
+      tr('Lỗi khi bắt đầu phiên gửi.'),
       'send',
-      `Gửi ${paths.length} mục`,
+      tr(`Gửi ${paths.length} mục`),
     )
 
   const handleStartReceive = async (code: string, outputDir: string) => {
     await beginTransfer(
       () => clientRef.current.startReceive(code, outputDir),
-      'Lỗi khi bắt đầu phiên nhận.',
+      tr('Lỗi khi bắt đầu phiên nhận.'),
       'receive',
-      'Nhận tệp',
+      tr('Nhận tệp'),
       outputDir,
     )
   }
 
   const handleSelectPaths = (kind: 'sendFiles' | 'sendDirectory' | 'receiveDirectory') => {
     const selectPaths = clientRef.current.selectPaths
-    if (!selectPaths) return Promise.reject(new Error('Không có hộp thoại chọn đường dẫn của desktop.'))
+    if (!selectPaths) return Promise.reject(new Error(tr('Không có hộp thoại chọn đường dẫn của desktop.')))
     return selectPaths(kind)
   }
 
   const handleCopySendCode = async () => {
     if (!update?.transferID || !clientRef.current.copySendCode) {
-      throw new Error('COPY_UNSAFE: không thể sao chép mã an toàn trên thiết bị này.')
+      throw new Error(tr('COPY_UNSAFE: không thể sao chép mã an toàn trên thiết bị này.'))
     }
     await clientRef.current.copySendCode(update.transferID)
   }
 
   const handleShareSendCode = async (channel: 'email' | 'zalo' | 'messenger') => {
     if (!update?.transferID || !clientRef.current.shareSendCode) {
-      throw new Error('COPY_UNSAFE: không thể chia sẻ mã an toàn trên thiết bị này.')
+      throw new Error(tr('COPY_UNSAFE: không thể chia sẻ mã an toàn trên thiết bị này.'))
     }
     await clientRef.current.shareSendCode(update.transferID, channel)
   }
@@ -645,9 +650,9 @@ export function App() {
     let issue = ''
     try {
       const accepted = await clientRef.current.cancelTransfer(transferID)
-      if (!accepted) issue = 'Backend không chấp nhận yêu cầu hủy phiên.'
+      if (!accepted) issue = tr('Backend không chấp nhận yêu cầu hủy phiên.')
     } catch (err) {
-      issue = describeTransferError(err, 'Không thể hủy phiên.')
+      issue = describeTransferError(err, tr('Không thể hủy phiên.'))
     }
     await probeSnapshot(transferID, true)
     const current = transferUpdatesRef.current.get(transferID)
@@ -662,17 +667,17 @@ export function App() {
     setDecisionPending(true)
     setDecisionError('')
     try {
-      if (!clientRef.current.decideReceive) throw new Error('Không có kết nối xác nhận phiên nhận.')
+      if (!clientRef.current.decideReceive) throw new Error(tr('Không có kết nối xác nhận phiên nhận.'))
       const accepted = accept && paths !== undefined
         ? await (clientRef.current.decideReceiveSelected
           ? clientRef.current.decideReceiveSelected(id, offerID, paths)
-          : Promise.reject(new Error('Engine chưa hỗ trợ nhận tệp có chọn lọc.')))
+          : Promise.reject(new Error(tr('Engine chưa hỗ trợ nhận tệp có chọn lọc.'))))
         : await clientRef.current.decideReceive(id, offerID, accept)
-      if (!accepted) throw new Error('Backend không chấp nhận quyết định. Hãy kiểm tra trạng thái phiên.')
+      if (!accepted) throw new Error(tr('Backend không chấp nhận quyết định. Hãy kiểm tra trạng thái phiên.'))
     } catch (err) {
       const current = transferUpdatesRef.current.get(id)
       if (current?.state === 'AWAITING_ACCEPTANCE' && current.receiveOffer?.offerID === offerID && selectedTransferIDRef.current === id) {
-        setDecisionError(describeTransferError(err, 'Không thể gửi quyết định xác nhận.'))
+        setDecisionError(describeTransferError(err, tr('Không thể gửi quyết định xác nhận.')))
       }
     } finally {
       try {
@@ -690,9 +695,9 @@ export function App() {
     let cancelIssue = ''
     try {
       const requested = await clientRef.current.cancelTransfer(transferID)
-      if (!requested) cancelIssue = 'Backend không chấp nhận yêu cầu hủy (phiên đã kết thúc, đang công bố hoặc không còn trong RAM).'
+      if (!requested) cancelIssue = tr('Backend không chấp nhận yêu cầu hủy (phiên đã kết thúc, đang công bố hoặc không còn trong RAM).')
     } catch (err) {
-      cancelIssue = describeTransferError(err, 'Không thể gửi yêu cầu hủy phiên.')
+      cancelIssue = describeTransferError(err, tr('Không thể gửi yêu cầu hủy phiên.'))
     }
     const probe = await probeSnapshot(transferID, true)
     const current = transferUpdatesRef.current.get(transferID)
@@ -711,7 +716,7 @@ export function App() {
     const host = window as Window & { go?: unknown; runtime?: { BrowserOpenURL?: (url: string) => void } }
     if (isDesktop || hasDesktopRuntime || host.go || host.runtime) {
       if (typeof host.runtime?.BrowserOpenURL !== 'function') {
-        setDiagnosticsMessage('Không thể mở trình duyệt. Hãy truy cập địa chỉ chính thức thủ công.')
+        setDiagnosticsMessage(tr('Không thể mở trình duyệt. Hãy truy cập địa chỉ chính thức thủ công.'))
         return
       }
       host.runtime.BrowserOpenURL(url)
@@ -734,15 +739,15 @@ export function App() {
     ].join('\n')
     try {
       await navigator.clipboard.writeText(diagnostics)
-      setDiagnosticsMessage('Đã sao chép thông tin chẩn đoán, không chứa mã hoặc đường dẫn tệp.')
+      setDiagnosticsMessage(tr('Đã sao chép thông tin chẩn đoán, không chứa mã hoặc đường dẫn tệp.'))
     } catch {
-      setDiagnosticsMessage('Không thể sao chép thông tin chẩn đoán.')
+      setDiagnosticsMessage(tr('Không thể sao chép thông tin chẩn đoán.'))
     }
   }
 
   const handleReset = (force = false) => {
     if (activeRunning && !(force && trackingLost && forceResetAvailable)) {
-      setAppError('Phiên truyền vẫn có thể đang chạy. Hãy hủy phiên và chờ xác nhận trước khi đặt lại.')
+      setAppError(tr('Phiên truyền vẫn có thể đang chạy. Hãy hủy phiên và chờ xác nhận trước khi đặt lại.'))
       return
     }
     if (activeTransferID) snapshotInFlightRef.current.delete(activeTransferID)
@@ -758,7 +763,7 @@ export function App() {
     setDecisionError('')
     setAppError(
       force && !backendMissing
-        ? 'Chỉ đặt lại giao diện, chưa xác nhận backend đã dừng. Phiên mới có thể bị từ chối khi đủ giới hạn phiên; hãy kiểm tra lại engine trước khi thử.'
+        ? tr('Chỉ đặt lại giao diện, chưa xác nhận backend đã dừng. Phiên mới có thể bị từ chối khi đủ giới hạn phiên; hãy kiểm tra lại engine trước khi thử.')
         : '',
     )
   }
@@ -825,14 +830,14 @@ export function App() {
         <main ref={mainRef}>
           {isDesktop && !useMock && releaseAvailable && releaseVersion !== dismissedVersion && (
             <aside className="panel top-alert" role="status" aria-live="polite" style={{ marginBottom: '12px' }}>
-              <strong>Đã có CrocCoc v{releaseVersion}</strong>
-              <p>{updatePreparation || 'Có bản ổn định mới trên GitHub.'}</p>
+              <strong>{tr(`Đã có CrocCoc v${releaseVersion}`)}</strong>
+              <p>{updatePreparation || tr('Có bản ổn định mới trên GitHub.')}</p>
               <div className="alert-actions">
                 {installableVersion === releaseVersion && (
-                  <button type="button" className="button primary" disabled={busy} onClick={() => void installPreparedUpdate()}>Cập nhật và khởi động lại</button>
+                  <button type="button" className="button primary" disabled={busy} onClick={() => void installPreparedUpdate()}>{tr('Cập nhật và khởi động lại')}</button>
                 )}
-                <button type="button" className="button secondary" onClick={() => openProjectPage(RELEASES_URL)}>Xem bản phát hành</button>
-                <button type="button" className="button secondary" onClick={() => setDismissedVersion(releaseVersion)}>Để sau</button>
+                <button type="button" className="button secondary" onClick={() => openProjectPage(RELEASES_URL)}>{tr('Xem bản phát hành')}</button>
+                <button type="button" className="button secondary" onClick={() => setDismissedVersion(releaseVersion)}>{tr('Để sau')}</button>
               </div>
             </aside>
           )}
@@ -848,7 +853,7 @@ export function App() {
                       void probeSnapshot(activeTransferID, true)
                     }}
                   >
-                    Thử đồng bộ lại
+                    {tr('Thử đồng bộ lại')}
                   </button>
                   {!backendMissing && (
                     <button
@@ -856,7 +861,7 @@ export function App() {
                       className="button secondary"
                       onClick={() => void handleCancelLostTransfer()}
                     >
-                      Yêu cầu hủy phiên
+                      {tr('Yêu cầu hủy phiên')}
                     </button>
                   )}
                   {forceResetAvailable && (
@@ -865,7 +870,7 @@ export function App() {
                       className="button secondary"
                       onClick={() => handleReset(true)}
                     >
-                      {backendMissing ? 'Đặt lại giao diện' : 'Buộc đặt lại giao diện'}
+                      {backendMissing ? tr('Đặt lại giao diện') : tr('Buộc đặt lại giao diện')}
                     </button>
                   )}
                 </div>
@@ -877,7 +882,7 @@ export function App() {
                     setAppError('')
                     setTrackingError('')
                   }}
-                  aria-label="Đóng thông báo lỗi"
+                  aria-label={tr('Đóng thông báo lỗi')}
                 >
                   ✕
                 </button>
@@ -927,24 +932,24 @@ export function App() {
             <section className="screen" id="phien" aria-labelledby="history-title">
               <header className="intro">
                 <h1 id="history-title" tabIndex={-1}>
-                  Phiên truyền
+                  {tr('Phiên truyền')}
                 </h1>
-                <p>{Object.values(transferUpdates).filter(item => isRunning(item.state)).length} phiên đang hoạt động. Chọn một phiên để xem tiến độ, quyết định nhận hoặc hủy riêng từng phiên.</p>
+                <p>{tr(`${Object.values(transferUpdates).filter(item => isRunning(item.state)).length} phiên đang hoạt động. Chọn một phiên để xem tiến độ, quyết định nhận hoặc hủy riêng từng phiên.`)}</p>
               </header>
 
               {isDesktop && !useMock && (
                 <section className="panel narrow" aria-labelledby="resume-list-title">
                   <div className="panel-head">
-                    <h2 id="resume-list-title">Phiên có thể tiếp tục</h2>
-                    <span className="state">{resumeSessions.length} phiên</span>
+                    <h2 id="resume-list-title">{tr('Phiên có thể tiếp tục')}</h2>
+                    <span className="state">{tr(`${resumeSessions.length} phiên`)}</span>
                   </div>
                   <p className="panel-note">
-                    Phiên được lưu cục bộ dưới dạng mã hóa. CrocCoc sẽ xác minh lại thiết bị gửi, danh sách tệp và dữ liệu còn dang dở trước khi tiếp tục.
+                    {tr('Phiên được lưu cục bộ dưới dạng mã hóa. CrocCoc sẽ xác minh lại thiết bị gửi, danh sách tệp và dữ liệu còn dang dở trước khi tiếp tục.')}
                   </p>
-                  {resumeLoading && <p className="empty" role="status">Đang kiểm tra phiên đã lưu…</p>}
+                  {resumeLoading && <p className="empty" role="status">{tr('Đang kiểm tra phiên đã lưu…')}</p>}
                   {resumeError && <p className="error-alert" role="alert">{resumeError}</p>}
                   {!resumeLoading && resumeSessions.length === 0 && !resumeError && (
-                    <p className="empty">Không có phiên truyền nào đang chờ tiếp tục.</p>
+                    <p className="empty">{tr('Không có phiên truyền nào đang chờ tiếp tục.')}</p>
                   )}
                   {resumeSessions.length > 0 && (
                     <ul className="file-list history-list">
@@ -955,9 +960,9 @@ export function App() {
                               <use href={item.role === 'send' ? '#i-send' : '#i-receive'} />
                             </svg>
                             <div>
-                              <strong>{item.role === 'send' ? 'Tiếp tục gửi tệp' : 'Tiếp tục nhận tệp'}</strong>
+                              <strong>{item.role === 'send' ? tr('Tiếp tục gửi tệp') : tr('Tiếp tục nhận tệp')}</strong>
                               <div className="session-meta">
-                                {item.fileCount} mục · {new Intl.NumberFormat('vi-VN').format(BigInt(item.totalBytes))} byte · hết hạn {new Date(item.expiresAt).toLocaleString('vi-VN')}
+                                {tr(`${item.fileCount} mục · ${new Intl.NumberFormat(locale()).format(BigInt(item.totalBytes))} byte · hết hạn ${new Date(item.expiresAt).toLocaleString(locale())}`)}
                               </div>
                             </div>
                           </div>
@@ -968,7 +973,7 @@ export function App() {
                               disabled={busy || Boolean(resumingTransferID)}
                               onClick={() => void handleResumeTransfer(item)}
                             >
-                              {resumingTransferID === item.transferID ? 'Đang khôi phục…' : 'Tiếp tục'}
+                              {resumingTransferID === item.transferID ? tr('Đang khôi phục…') : tr('Tiếp tục')}
                             </button>
                           </div>
                         </li>
@@ -980,22 +985,22 @@ export function App() {
 
               <section className="panel narrow" aria-labelledby="history-list-title">
                 <div className="panel-head">
-                  <h2 id="history-list-title">Lịch sử phiên</h2>
+                  <h2 id="history-list-title">{tr('Lịch sử phiên')}</h2>
                   <span className="state" id="history-count">
-                    {sessions.length} phiên
+                    {tr(`${sessions.length} phiên`)}
                   </span>
                   {sessions.some(item => item.restored || isFinishedState(item.status)) && (
                     <button type="button" className="button secondary" onClick={clearFinishedHistory}>
-                      Xóa lịch sử
+                      {tr('Xóa lịch sử')}
                     </button>
                   )}
                 </div>
 
                 {sessions.length === 0 ? (
                   <p className="empty" id="history-empty">
-                    Chưa có phiên nào.{' '}
+                    {tr('Chưa có phiên nào.')}{' '}
                     <button type="button" className="link-btn" onClick={() => changeRoute('gui')}>
-                      Tạo mã gửi đầu tiên
+                      {tr('Tạo mã gửi đầu tiên')}
                     </button>
                     .
                   </p>
@@ -1008,14 +1013,14 @@ export function App() {
                             <use href={item.direction === 'send' ? '#i-send' : '#i-receive'} />
                           </svg>
                           <div>
-                            <strong>{item.label}</strong>
-                            <div className="session-meta">{item.timestamp} · {item.mock ? 'Mô phỏng' : 'Truyền thật'}</div>
+                            <strong>{tr(item.label)}</strong>
+                            <div className="session-meta">{item.timestamp} · {item.mock ? tr('Mô phỏng') : tr('Truyền thật')}</div>
                           </div>
                         </div>
                         <div className="file-meta">
                           {item.code && <code>{item.code} </code>}
                           <span className={`session-badge badge-${item.status.toLowerCase()}`}>
-                            {item.statusText}
+                            {tr(item.statusText)}
                           </span>
                           {!item.restored && (
                             <button
@@ -1024,12 +1029,12 @@ export function App() {
                               aria-current={selectedTransferID === item.id ? 'true' : undefined}
                               onClick={() => selectTransfer(item.id)}
                             >
-                              Mở phiên
+                              {tr('Mở phiên')}
                             </button>
                           )}
                           {transferUpdates[item.id] && isRunning(transferUpdates[item.id].state) && (
                             <button type="button" className="button danger" onClick={() => void handleCancel(item.id)}>
-                              Hủy
+                              {tr('Hủy')}
                             </button>
                           )}
                         </div>
@@ -1050,48 +1055,48 @@ export function App() {
                 </h1>
                 <p>
                   {isDesktop
-                    ? 'Thông tin kết nối và cấu hình động cơ truyền tệp.'
-                    : 'Thông tin kết nối sẽ được hiển thị khi tích hợp backend.'}
+                    ? tr('Thông tin kết nối và cấu hình động cơ truyền tệp.')
+                    : tr('Thông tin kết nối sẽ được hiển thị khi tích hợp backend.')}
                 </p>
               </header>
 
               <section className="panel narrow" aria-labelledby="engine-status">
                 <div className="panel-head">
-                  <h2 id="engine-status">Trạng thái</h2>
+                  <h2 id="engine-status">{tr('Trạng thái')}</h2>
                   <span className="state" data-ready={isDesktop && crocInfo?.available ? '' : undefined}>
-                    {isDesktop && crocInfo?.available ? 'Sẵn sàng' : 'Chưa kết nối'}
+                    {isDesktop && crocInfo?.available ? tr('Sẵn sàng') : tr('Chưa kết nối')}
                   </span>
                 </div>
 
                 <dl className="spec-list">
                   <div>
-                    <dt>Chương trình Croc</dt>
-                    <dd>{isDesktop ? (crocInfo?.available ? 'Worker Go' : 'Chưa phát hiện') : 'Chưa kiểm tra'}</dd>
+                    <dt>{tr('Chương trình Croc')}</dt>
+                    <dd>{isDesktop ? (crocInfo?.available ? 'Worker Go' : tr('Chưa phát hiện')) : tr('Chưa kiểm tra')}</dd>
                   </div>
                   <div>
-                    <dt>Đường dẫn cài đặt</dt>
-                    <dd>{isDesktop && crocInfo?.available ? 'bin/croccoc-engine.exe' : 'Chưa xác định'}</dd>
+                    <dt>{tr('Đường dẫn cài đặt')}</dt>
+                    <dd>{isDesktop && crocInfo?.available ? 'bin/croccoc-engine.exe' : tr('Chưa xác định')}</dd>
                   </div>
                   <div>
-                    <dt>Phiên bản</dt>
-                    <dd>{(isDesktop && crocInfo?.version) || 'Chưa xác định'}</dd>
+                    <dt>{tr('Phiên bản')}</dt>
+                    <dd>{(isDesktop && crocInfo?.version) || tr('Chưa xác định')}</dd>
                   </div>
                   {isDesktop && crocInfo?.relayLabel && (
                     <div>
-                      <dt>Máy chủ Relay</dt>
+                      <dt>{tr('Máy chủ Relay')}</dt>
                       <dd>{crocInfo.relayLabel}</dd>
                     </div>
                   )}
                   {isDesktop && (
                     <div>
-                      <dt>Môi trường chạy</dt>
-                      <dd>Ứng dụng desktop (Wails IPC)</dd>
+                      <dt>{tr('Môi trường chạy')}</dt>
+                      <dd>{tr('Ứng dụng desktop (Wails IPC)')}</dd>
                     </div>
                   )}
                   {isDesktop && crocInfo?.message && (
                     <div>
-                      <dt>Thông tin engine</dt>
-                      <dd>{describeTransferError(crocInfo.message, 'Hãy kiểm tra bộ truyền tệp và cấu hình relay.')}</dd>
+                      <dt>{tr('Thông tin engine')}</dt>
+                      <dd>{describeTransferError(crocInfo.message, tr('Hãy kiểm tra bộ truyền tệp và cấu hình relay.'))}</dd>
                     </div>
                   )}
                 </dl>
@@ -1108,31 +1113,31 @@ export function App() {
                 )}
                 <dl className="spec-list">
                   <div><dt>CrocCoc</dt><dd>{packageInfo.version}</dd></div>
-                  <div><dt>Giấy phép</dt><dd>Apache-2.0</dd></div>
+                  <div><dt>{tr('Giấy phép')}</dt><dd>Apache-2.0</dd></div>
                 </dl>
                 {isDesktop && !useMock && <ReleaseTrustPanel trust={releaseTrust} openWebsite={() => openProjectPage(VERIFY_URL)} />}
                 {isDesktop && !useMock && <StoreVerificationPanel verification={storeVerification} />}
                 <div className="alert-actions" style={{ marginTop: '16px', flexWrap: 'wrap' }}>
                   {isStorePackage ? (
                     <>
-                      <button type="button" className="button primary" onClick={() => openProjectPage(STORE_LISTING_URL)}>Mở Microsoft Store</button>
+                      <button type="button" className="button primary" onClick={() => openProjectPage(STORE_LISTING_URL)}>{tr('Mở Microsoft Store')}</button>
                       <button type="button" className="button secondary" onClick={() => openProjectPage(PROJECT_URL)}>GitHub</button>
                     </>
                   ) : isPackagedApp ? (
                     <button type="button" className="button secondary" onClick={() => openProjectPage(PROJECT_URL)}>GitHub</button>
                   ) : (
                     <>
-                      <button type="button" className="button secondary" onClick={() => void checkForUpdate()} disabled={checkingRelease}>{checkingRelease ? 'Đang kiểm tra...' : 'Kiểm tra bản mới'}</button>
-                      <button type="button" className={releaseAvailable ? 'button primary' : 'button secondary'} onClick={() => openProjectPage(RELEASES_URL)}>Xem bản phát hành</button>
+                      <button type="button" className="button secondary" onClick={() => void checkForUpdate()} disabled={checkingRelease}>{checkingRelease ? tr('Đang kiểm tra...') : tr('Kiểm tra bản mới')}</button>
+                      <button type="button" className={releaseAvailable ? 'button primary' : 'button secondary'} onClick={() => openProjectPage(RELEASES_URL)}>{tr('Xem bản phát hành')}</button>
                       <button type="button" className="button secondary" onClick={() => openProjectPage(PROJECT_URL)}>GitHub</button>
                     </>
                   )}
-                  <button type="button" className="button secondary" onClick={() => void copyDiagnostics()}>Sao chép chẩn đoán</button>
+                  <button type="button" className="button secondary" onClick={() => void copyDiagnostics()}>{tr('Sao chép chẩn đoán')}</button>
                 </div>
                 {isDesktop && !useMock && (isPackagedApp ? (
                   <p className="panel-note" role="status">{isStorePackage
-                    ? 'Phiên bản Microsoft Store nhận cập nhật tự động từ Store. Cơ chế tự tải và cài EXE/ZIP được tắt để không ghi đè gói MSIX.'
-                    : 'Đây là gói MSIX. Hãy nhận cập nhật từ nguồn đã cài đặt ứng dụng; CrocCoc không chạy bộ cập nhật EXE/ZIP.'}</p>
+                    ? tr('Phiên bản Microsoft Store nhận cập nhật tự động từ Store. Cơ chế tự tải và cài EXE/ZIP được tắt để không ghi đè gói MSIX.')
+                    : tr('Đây là gói MSIX. Hãy nhận cập nhật từ nguồn đã cài đặt ứng dụng; CrocCoc không chạy bộ cập nhật EXE/ZIP.')}</p>
                 ) : (
                   <div style={{ marginTop: '16px' }}>
                     {clientRef.current.setNotificationsEnabled && (
@@ -1141,7 +1146,7 @@ export function App() {
                           <input type="checkbox" checked={notifyTransfers} onChange={e => {
                             setNotifyTransfers(e.target.checked)
                             saveUpdatePreference(window.localStorage, 'croccoc.transferNotifications.v1', e.target.checked)
-                          }} /> Thông báo Windows khi kết thúc phiên truyền
+                          }} /> {tr('Thông báo Windows khi kết thúc phiên truyền')}
                         </label>
                         {notificationStatus && <p className="panel-note" role="status">{notificationStatus}</p>}
                       </>
@@ -1150,15 +1155,15 @@ export function App() {
                       <input type="checkbox" checked={autoCheck} onChange={e => {
                         setAutoCheck(e.target.checked)
                         saveUpdatePreference(window.localStorage, UPDATE_CHECK_SETTING, e.target.checked)
-                      }} /> Tự động kiểm tra bản mới mỗi 6 giờ
+                      }} /> {tr('Tự động kiểm tra bản mới mỗi 6 giờ')}
                     </label>
                     <label style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' }}>
                       <input type="checkbox" checked={autoDownload} onChange={e => {
                         setAutoDownload(e.target.checked)
                         saveUpdatePreference(window.localStorage, UPDATE_DOWNLOAD_SETTING, e.target.checked)
-                      }} /> Tự tải gói cập nhật đã ký khi rảnh
+                      }} /> {tr('Tự tải gói cập nhật đã ký khi rảnh')}
                     </label>
-                    {releaseAvailable && <button type="button" className="button secondary" disabled={busy} onClick={() => void prepareRelease(releaseVersion)}>Thử tải bản cập nhật</button>}
+                    {releaseAvailable && <button type="button" className="button secondary" disabled={busy} onClick={() => void prepareRelease(releaseVersion)}>{tr('Thử tải bản cập nhật')}</button>}
                     <p className="panel-note" role="status">{updatePreparation}</p>
                   </div>
                 ))}
@@ -1179,7 +1184,7 @@ export function App() {
                     }}
                   >
                     <span style={{ fontSize: '13px', color: 'var(--muted)' }}>
-                      Chuyển đổi engine cho mục đích kiểm thử / gỡ lỗi:
+                      {tr('Chuyển đổi engine cho mục đích kiểm thử / gỡ lỗi:')}
                     </span>
                     <button
                       type="button"
@@ -1192,9 +1197,9 @@ export function App() {
                         handleReset()
                       }}
                       disabled={transferBusy}
-                      title={transferBusy ? 'Không thể đổi engine trong khi truyền tệp' : undefined}
+                      title={transferBusy ? tr('Không thể đổi engine trong khi truyền tệp') : undefined}
                     >
-                      {useMock ? 'Chuyển sang Engine thật (Wails)' : 'Chuyển sang Chế độ mô phỏng'}
+                      {useMock ? tr('Chuyển sang Engine thật (Wails)') : tr('Chuyển sang Chế độ mô phỏng')}
                     </button>
                   </div>
                 )}
@@ -1209,8 +1214,8 @@ export function App() {
             </svg>
             <span>
               {isDesktop && !useMock
-                ? `CrocCoc Desktop v${packageInfo.version} • Chuẩn truyền Croc PAKE`
-                : 'Bản mô phỏng không truyền dữ liệu.'}
+                ? tr(`CrocCoc Desktop v${packageInfo.version} • Chuẩn truyền Croc PAKE`)
+                : tr('Bản mô phỏng không truyền dữ liệu.')}
             </span>
           </footer>
         </main>

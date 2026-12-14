@@ -1,4 +1,5 @@
 import type { TransferState } from '../transfer.ts'
+import { tr } from '../i18n.ts'
 
 const DECIMAL_UINT_RE = /^\d+$/
 const MAX_WIRE_BYTES = 9223372036854775807n
@@ -33,7 +34,7 @@ export function computeProgressPercent(
  * Format bytes into human readable format (B, KB, MB, GB, TB).
  */
 export function formatBytes(bytes?: number | string): string {
-  if (bytes === undefined || bytes === null) return 'Chưa rõ dung lượng'
+  if (bytes === undefined || bytes === null) return tr('Chưa rõ dung lượng')
   const num = typeof bytes === 'string' ? Number(bytes) : bytes
   if (isNaN(num) || num < 0) return '0 B'
   if (num === 0) return '0 B'

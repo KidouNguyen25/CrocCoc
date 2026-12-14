@@ -1,3 +1,4 @@
+import { tr } from '../i18n.ts'
 import { describeTransferError } from '../utils/transferErrors.ts'
 import { normalizeReceiveCode } from '../utils/receiveCode.ts'
 import { useRef, useState } from 'react'
@@ -54,22 +55,22 @@ export function ReceivePanel({
       if (text) {
         const normalized = normalizeReceiveCode(text)
         if (!normalized) {
-          setErrorMsg('Lời nhắn chia sẻ không chứa mã CrocCoc hợp lệ.')
+          setErrorMsg(tr('Lời nhắn chia sẻ không chứa mã CrocCoc hợp lệ.'))
           return
         }
         setCode(normalized)
         setErrorMsg('')
-        setFeedback('Đã dán mã từ clipboard.')
+        setFeedback(tr('Đã dán mã từ clipboard.'))
       }
     } catch {
-      setErrorMsg('Không thể đọc bộ nhớ tạm. Hãy dán mã thủ công.')
+      setErrorMsg(tr('Không thể đọc bộ nhớ tạm. Hãy dán mã thủ công.'))
     }
   }
 
   const handleFillSample = () => {
     setCode(SAMPLE_CODE)
     setErrorMsg('')
-    setFeedback('Đã điền mã mẫu. Chọn Kiểm tra mã để tiếp tục.')
+    setFeedback(tr('Đã điền mã mẫu. Chọn Kiểm tra mã để tiếp tục.'))
     codeInputRef.current?.focus()
   }
 
@@ -82,7 +83,7 @@ export function ReceivePanel({
         setErrorMsg('')
       }
     } catch (err) {
-      setErrorMsg(describeTransferError(err, 'Không thể chọn thư mục nhận.'))
+      setErrorMsg(describeTransferError(err, tr('Không thể chọn thư mục nhận.')))
     }
   }
 
@@ -93,12 +94,12 @@ export function ReceivePanel({
     const trimmedDir = outputDir.trim()
 
     if (!trimmedCode) {
-      setErrorMsg(isMock ? 'Nhập mã hoặc chọn Dùng mã mẫu.' : 'Nhập mã kết nối.')
+      setErrorMsg(isMock ? tr('Nhập mã hoặc chọn Dùng mã mẫu.') : tr('Nhập mã kết nối.'))
       codeInputRef.current?.focus()
       return
     }
     if (!trimmedDir) {
-      setErrorMsg('Vui lòng chọn thư mục lưu tệp nhận.')
+      setErrorMsg(tr('Vui lòng chọn thư mục lưu tệp nhận.'))
       return
     }
 
@@ -106,9 +107,9 @@ export function ReceivePanel({
     try {
       await onStartReceive(trimmedCode, trimmedDir)
       setCode('') // Do not retain the secret passphrase in the input field
-      if (isMock) setFeedback('Đã nhận diện mã mẫu. Không có tệp nào được tải xuống.')
+      if (isMock) setFeedback(tr('Đã nhận diện mã mẫu. Không có tệp nào được tải xuống.'))
     } catch (err) {
-      setErrorMsg(describeTransferError(err, 'Không thể bắt đầu phiên nhận.'))
+      setErrorMsg(describeTransferError(err, tr('Không thể bắt đầu phiên nhận.')))
     }
   }
 
@@ -118,7 +119,7 @@ export function ReceivePanel({
       setFolderCopied(true)
       setTimeout(() => setFolderCopied(false), 2000)
     } catch {
-      setErrorMsg('Không thể sao chép đường dẫn. Hãy sao chép thủ công.')
+      setErrorMsg(tr('Không thể sao chép đường dẫn. Hãy sao chép thủ công.'))
     }
   }
 
@@ -133,9 +134,9 @@ export function ReceivePanel({
     <section className="screen" id="nhan" aria-labelledby="receive-title">
       <header className="intro">
         <h1 id="receive-title" tabIndex={-1}>
-          Nhận tệp
+          {tr('Nhận tệp')}
         </h1>
-        <p>Nhập mã do người gửi cung cấp để bắt đầu.</p>
+        <p>{tr('Nhập mã do người gửi cung cấp để bắt đầu.')}</p>
       </header>
 
       <form
@@ -145,7 +146,7 @@ export function ReceivePanel({
         noValidate
       >
         <div className="panel-head">
-          <h2>Kết nối với người gửi</h2>
+          <h2>{tr('Kết nối với người gửi')}</h2>
           {isMock && (
             <button
               type="button"
@@ -154,20 +155,20 @@ export function ReceivePanel({
               onClick={handleFillSample}
               disabled={busy}
             >
-              Dùng mã mẫu
+              {tr('Dùng mã mẫu')}
             </button>
           )}
         </div>
 
         <div className="receive-fields">
           <div className="receive-field">
-            <label htmlFor="receive-code">Mã Croc</label>
+            <label htmlFor="receive-code">{tr('Mã Croc')}</label>
             <div className="code-input-group">
               <input
                 id="receive-code"
                 ref={codeInputRef}
                 type="text"
-                placeholder="Nhập mã hoặc dán lời nhắn chia sẻ"
+                placeholder={tr('Nhập mã hoặc dán lời nhắn chia sẻ')}
                 value={code}
                 onChange={(e) => {
                   setCode(e.target.value)
@@ -187,9 +188,9 @@ export function ReceivePanel({
                   className="button secondary"
                   onClick={() => void handlePasteCode()}
                   disabled={busy}
-                  title="Dán từ clipboard"
+                  title={tr('Dán từ clipboard')}
                 >
-                  Dán
+                  {tr('Dán')}
                 </button>
               )}
             </div>
@@ -197,12 +198,12 @@ export function ReceivePanel({
 
           {!isMock && (
             <div className="receive-field">
-              <label htmlFor="receive-dir">Thư mục lưu tệp</label>
+              <label htmlFor="receive-dir">{tr('Thư mục lưu tệp')}</label>
               <div className="dir-input-group">
                 <input
                   id="receive-dir"
                   type="text"
-                  placeholder={onSelectReceiveDirectory ? 'Chọn thư mục lưu trên máy tính' : 'Thư mục nhận (VD: Downloads)'}
+                  placeholder={onSelectReceiveDirectory ? tr('Chọn thư mục lưu trên máy tính') : tr('Thư mục nhận (VD: Downloads)')}
                   value={outputDir}
                   onChange={(e) => onOutputDirChange(e.target.value)}
                   disabled={busy}
@@ -214,7 +215,7 @@ export function ReceivePanel({
                     onClick={() => void handleSelectFolder()}
                     disabled={busy}
                   >
-                    Chọn
+                    {tr('Chọn')}
                   </button>
                 )}
               </div>
@@ -228,7 +229,7 @@ export function ReceivePanel({
           </p>
         ) : (
           <p className="panel-note" id="receive-feedback" role="status">
-            {feedback || (isMock ? 'Mã nhập chỉ được kiểm tra trong bản xem trước.' : 'Nhập mã kết nối an toàn.')}
+            {feedback || (isMock ? tr('Mã nhập chỉ được kiểm tra trong bản xem trước.') : tr('Nhập mã kết nối an toàn.'))}
           </p>
         )}
 
@@ -239,7 +240,7 @@ export function ReceivePanel({
             type="submit"
             disabled={busy || (!isMock && (!normalizeReceiveCode(code) || !outputDir.trim()))}
           >
-            {activeRunning ? 'Tạo phiên nhận khác' : isMock ? 'Kiểm tra mã' : 'Nhận tệp'}
+            {activeRunning ? tr('Tạo phiên nhận khác') : isMock ? tr('Kiểm tra mã') : tr('Nhận tệp')}
             <svg className="icon" aria-hidden="true">
               <use href="#i-arrow" />
             </svg>
@@ -261,14 +262,14 @@ export function ReceivePanel({
           {state === 'COMPLETED' && !isMock && sessionDirectory && (
             <div style={{ marginTop: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
               <span style={{ fontSize: '13px', color: 'var(--muted)' }}>
-                Đã lưu tại: <code style={{ color: 'var(--leaf)' }}>{sessionDirectory}</code>
+                {tr('Đã lưu tại:')} <code style={{ color: 'var(--leaf)' }}>{sessionDirectory}</code>
               </span>
               <button
                 type="button"
                 className="button secondary"
                 onClick={() => void handleCopyFolderPath()}
               >
-                {folderCopied ? 'Đã sao chép' : 'Sao chép đường dẫn'}
+                {folderCopied ? tr('Đã sao chép') : tr('Sao chép đường dẫn')}
               </button>
             </div>
           )}
