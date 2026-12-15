@@ -65,7 +65,7 @@ try {
     $env:GOAMD64 = "v1"
     $env:GOENV = "off"
     $env:GOFLAGS = ""
-    $env:GOTOOLCHAIN = "go1.27.4"
+    $env:GOTOOLCHAIN = "go1.27.5"
     $env:GOWORK = "off"
     $env:GOOS = "windows"
     Set-Location $PSScriptRoot
