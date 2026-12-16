@@ -12,3 +12,4 @@ go.sum text eol=lf
 *.html text eol=lf
 *.css text eol=lf
 *.sh text eol=lf
+gradlew text eol=lf
