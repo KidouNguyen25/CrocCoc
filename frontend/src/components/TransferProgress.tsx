@@ -114,7 +114,7 @@ export function TransferProgress({
           <button
             type="button"
             className="button danger"
-            onClick={onCancel}
+            onClick={() => onCancel()}
             disabled={state === 'FINALIZING' || state === 'CANCELLING'}
             title={state === 'FINALIZING' ? tr('Đã qua mốc hủy phiên') : tr('Hủy phiên truyền tệp này')}
           >
