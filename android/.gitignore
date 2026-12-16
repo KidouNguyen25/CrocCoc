@@ -1,0 +1,6 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+# Built from backend/engine-spike/android/build.sh
+app/src/main/jniLibs/
