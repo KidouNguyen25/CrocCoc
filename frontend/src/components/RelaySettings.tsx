@@ -1,3 +1,4 @@
+import { tr } from '../i18n.ts'
 import { useEffect, useState } from 'react'
 import type { RelayConfiguration } from '../transfer.ts'
 import { describeTransferError } from '../utils/transferErrors.ts'
@@ -25,7 +26,7 @@ export function RelaySettings({busy, getSettings, saveSettings, onSaved}: Props)
       setMode(next.mode === 'private' || next.mode === 'invalid' ? 'private' : 'default')
       setAddress(next.mode === 'private' ? next.address || '' : '')
     }).catch(() => {
-      if (active) setMessage('Không đọc được cấu hình relay.')
+      if (active) setMessage(tr('Không đọc được cấu hình relay.'))
     })
     return () => { active = false }
   }, [getSettings])
@@ -41,10 +42,10 @@ export function RelaySettings({busy, getSettings, saveSettings, onSaved}: Props)
       await saveSettings(mode, mode === 'private' ? address.trim() : '', mode === 'private' ? password : '')
       setPassword('')
       setSettings(await getSettings())
-      setMessage('Đã lưu. Cấu hình mới áp dụng từ phiên truyền kế tiếp.')
+      setMessage(tr('Đã lưu. Cấu hình mới áp dụng từ phiên truyền kế tiếp.'))
       onSaved()
     } catch (err) {
-      setMessage(describeTransferError(err, 'Không thể lưu cấu hình relay.'))
+      setMessage(describeTransferError(err, tr('Không thể lưu cấu hình relay.')))
     } finally {
       setSaving(false)
     }
@@ -52,35 +53,35 @@ export function RelaySettings({busy, getSettings, saveSettings, onSaved}: Props)
 
   return (
     <form className="relay-settings" onSubmit={e => void submit(e)} autoComplete="off">
-      <h3>Máy chủ relay</h3>
-      <p className="panel-note">Hai thiết bị phải sử dụng relay tương thích. Không tự chuyển sang máy chủ công cộng khi relay riêng lỗi.</p>
-      {settings?.locked && <p className="panel-note">Cấu hình đang bị khóa bởi biến môi trường hoặc nền tảng không hỗ trợ kho bí mật.</p>}
+      <h3>{tr('Máy chủ relay')}</h3>
+      <p className="panel-note">{tr('Hai thiết bị phải sử dụng relay tương thích. Không tự chuyển sang máy chủ công cộng khi relay riêng lỗi.')}</p>
+      {settings?.locked && <p className="panel-note">{tr('Cấu hình đang bị khóa bởi biến môi trường hoặc nền tảng không hỗ trợ kho bí mật.')}</p>}
       <label className="relay-field">
-        <span>Chế độ kết nối</span>
+        <span>{tr('Chế độ kết nối')}</span>
         <select disabled={disabled} value={mode} onChange={e => {
           setMode(e.target.value === 'private' ? 'private' : 'default')
           setPassword('')
         }}>
-          <option value="default">Relay công cộng mặc định</option>
-          <option value="private">Relay riêng</option>
+          <option value="default">{tr('Relay công cộng mặc định')}</option>
+          <option value="private">{tr('Relay riêng')}</option>
         </select>
       </label>
       {mode === 'private' && (
         <>
           <label className="relay-field">
-            <span>Địa chỉ host:port</span>
+            <span>{tr('Địa chỉ host:port')}</span>
             <input value={address} onChange={e => setAddress(e.target.value)} disabled={disabled} required maxLength={255} placeholder="relay.example.com:9009"/>
           </label>
           <label className="relay-field">
-            <span>Mật khẩu relay</span>
-            <input type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} disabled={disabled} required maxLength={128} placeholder="Nhập lại khi lưu cấu hình"/>
+            <span>{tr('Mật khẩu relay')}</span>
+            <input type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} disabled={disabled} required maxLength={128} placeholder={tr('Nhập lại khi lưu cấu hình')}/>
           </label>
-          {passwordTooLong && <p role="alert" className="panel-note">Mật khẩu tối đa 128 byte UTF-8.</p>}
-          <p className="panel-note">Mật khẩu được lưu trong Windows Credential Manager, không lưu trong lịch sử hay localStorage.</p>
+          {passwordTooLong && <p role="alert" className="panel-note">{tr('Mật khẩu tối đa 128 byte UTF-8.')}</p>}
+          <p className="panel-note">{tr('Mật khẩu được lưu trong Windows Credential Manager, không lưu trong lịch sử hay localStorage.')}</p>
         </>
       )}
       <button className="button secondary" type="submit" disabled={disabled || (mode === 'private' && (!address.trim() || !password || passwordTooLong))}>
-        {saving ? 'Đang lưu...' : 'Lưu cấu hình relay'}
+        {saving ? tr('Đang lưu...') : tr('Lưu cấu hình relay')}
       </button>
       <p className="panel-note" role="status">{message}</p>
     </form>

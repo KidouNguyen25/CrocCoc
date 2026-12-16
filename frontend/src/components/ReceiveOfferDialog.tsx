@@ -1,3 +1,4 @@
+import { tr, locale } from '../i18n.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReceiveOffer } from '../transfer.ts'
 import { formatBytes } from '../utils/formatters.ts'
@@ -69,7 +70,7 @@ export function ReceiveOfferDialog({ offer, onDecide, disabled = false, error }:
   }, [])
 
   const expiryLabel = expiresAt
-    ? new Date(expiresAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    ? new Date(expiresAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     : ''
 
   return (
@@ -82,20 +83,20 @@ export function ReceiveOfferDialog({ offer, onDecide, disabled = false, error }:
         aria-labelledby="offer-title"
       >
         <div className="offer-header">
-          <span className="offer-badge">YÊU CẦU TRUYỀN TỆP</span>
-          <h3 id="offer-title">Bên gửi muốn gửi cho bạn:</h3>
+          <span className="offer-badge">{tr('YÊU CẦU TRUYỀN TỆP')}</span>
+          <h3 id="offer-title">{tr('Bên gửi muốn gửi cho bạn:')}</h3>
           <p className="offer-summary">
-            <strong>{fileCount}</strong> tệp / thư mục • Tổng dung lượng: <strong>{formatBytes(totalBytes)}</strong>
-            {expiryLabel && <> • Hết hạn lúc: <strong>{expiryLabel}</strong></>}
+            <strong>{fileCount}</strong> {tr('tệp / thư mục • Tổng dung lượng:')} <strong>{formatBytes(totalBytes)}</strong>
+            {expiryLabel && <> {tr('• Hết hạn lúc:')} <strong>{expiryLabel}</strong></>}
           </p>
         </div>
 
         {offer.selective && (
           <div className="offer-summary">
-            <button type="button" className="button secondary" disabled={disabled} onClick={() => setSelected(new Set(leaves.map(item => item.path)))}>Chọn tất cả</button>
+            <button type="button" className="button secondary" disabled={disabled} onClick={() => setSelected(new Set(leaves.map(item => item.path)))}>{tr('Chọn tất cả')}</button>
             {' '}
-            <button type="button" className="button secondary" disabled={disabled} onClick={() => setSelected(new Set())}>Bỏ chọn tất cả</button>
-            <p aria-live="polite">Đã chọn {selectedItems.length}/{leaves.length} mục • {formatBytes(selectedBytes.toString())}</p>
+            <button type="button" className="button secondary" disabled={disabled} onClick={() => setSelected(new Set())}>{tr('Bỏ chọn tất cả')}</button>
+            <p aria-live="polite">{tr(`Đã chọn ${selectedItems.length}/${leaves.length} mục • ${formatBytes(selectedBytes.toString())}`)}</p>
           </div>
         )}
         <div className="offer-items-box">
@@ -103,7 +104,7 @@ export function ReceiveOfferDialog({ offer, onDecide, disabled = false, error }:
             {(offer.selective ? leaves : items).map((item, index) => (
               <li key={index} className="offer-item">
                 <span className="file-label">
-                  {offer.selective && <input type="checkbox" aria-label={`Nhận ${item.path}`} checked={selected.has(item.path)} disabled={disabled} onChange={e => setSelected(previous => { const next = new Set(previous); if (e.target.checked) next.add(item.path); else next.delete(item.path); return next })} />}
+                  {offer.selective && <input type="checkbox" aria-label={tr(`Nhận ${item.path}`)} checked={selected.has(item.path)} disabled={disabled} onChange={e => setSelected(previous => { const next = new Set(previous); if (e.target.checked) next.add(item.path); else next.delete(item.path); return next })} />}
                   <svg className="icon" aria-hidden="true">
                     <use href="#i-file" />
                   </svg>
@@ -127,7 +128,7 @@ export function ReceiveOfferDialog({ offer, onDecide, disabled = false, error }:
             onClick={() => onDecide(false)}
             disabled={disabled}
           >
-            Từ chối
+            {tr('Từ chối')}
           </button>
           <button
             type="button"
@@ -136,7 +137,7 @@ export function ReceiveOfferDialog({ offer, onDecide, disabled = false, error }:
             onClick={() => onDecide(true, offer.selective ? selectedItems.map(item => item.path) : undefined)}
             disabled={disabled || (offer.selective && selectedItems.length === 0)}
           >
-            Chấp nhận tải về
+            {tr('Chấp nhận tải về')}
           </button>
         </div>
       </div>

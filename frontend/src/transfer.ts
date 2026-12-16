@@ -82,8 +82,12 @@ export interface TransferClient {
   getRelaySettings?(): Promise<RelayConfiguration>
   setRelaySettings?(mode: 'default' | 'private', address: string, password: string): Promise<void>
   setNotificationsEnabled?(enabled: boolean): Promise<boolean>
+  /** Keep running in the notification area when the window is closed. Resolves false when unavailable. */
+  setRunInTray?(enabled: boolean, openLabel: string, quitLabel: string): Promise<boolean>
   inspectDroppedPaths?(paths: string[]): Promise<DroppedSource[]>
   subscribeFileDrop?(handler: (paths: string[]) => void): () => void
+  /** Called when Windows Explorer hands over files through the "Send with CrocCoc" menu. */
+  subscribeShellSend?(handler: () => void): () => void
   prepareUpdate?(version: string): Promise<UpdatePreparation>
   applyUpdate?(version: string): Promise<void>
   getCrocInfo(): Promise<CrocInfo>

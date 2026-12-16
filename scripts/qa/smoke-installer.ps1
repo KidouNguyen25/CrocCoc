@@ -30,11 +30,19 @@ try {
         }
     }
     if (-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw "Uninstaller missing." }
+    foreach ($kind in @("*", "Directory")) {
+        $command = (Get-ItemProperty -LiteralPath "Registry::HKEY_CURRENT_USER\Software\Classes\$kind\shell\CrocCoc\command" -ErrorAction Stop).'(default)'
+        $expected = '"' + (Join-Path $installDir "CrocCoc.exe") + '" --send "%1"'
+        if ($command -ne $expected) { throw "Explorer menu command differs for ${kind}: $command" }
+    }
 } finally {
     if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
         $proc = Start-Process -FilePath $uninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait -PassThru
         if ($proc.ExitCode -ne 0) { throw "Uninstaller smoke exited $($proc.ExitCode)." }
     }
+}
+foreach ($kind in @("*", "Directory")) {
+    if (Test-Path -LiteralPath "Registry::HKEY_CURRENT_USER\Software\Classes\$kind\shell\CrocCoc") { throw "Uninstaller left the Explorer menu for $kind." }
 }
 foreach ($rel in @("CrocCoc.exe", "bin/croccoc-engine.exe", "release-manifest.json")) {
     if (Test-Path -LiteralPath (Join-Path $installDir $rel)) { throw "Uninstaller left installed artifact: $rel" }

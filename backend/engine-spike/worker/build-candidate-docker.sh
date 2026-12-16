@@ -45,7 +45,7 @@ export GOARCH=amd64
 export GOAMD64=v1
 export GOENV=off
 export GOFLAGS=
-export GOTOOLCHAIN=go1.27.4
+export GOTOOLCHAIN=go1.27.5
 export GOWORK=off
 
 cd "$worker_dir"

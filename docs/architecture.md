@@ -5,7 +5,7 @@
 | Thành phần | Sở hữu |
 | --- | --- |
 | FE / FE-IPC | React hiển thị, xác nhận và đồng bộ snapshot. Adapter kiểm payload Wails. Mock không có quyền truyền thật. |
-| HOST | Bridge và UI native Windows, clipboard, Explorer, vòng đời WebView, `SingleInstanceLock` với UUID cố định. Lần mở sau chỉ đưa cửa sổ đầu lên, không tiếp nhận tham số truyền. |
+| HOST | Bridge và UI native Windows, clipboard, Explorer, vòng đời WebView, `SingleInstanceLock` với UUID cố định. Lần mở sau đưa cửa sổ đầu lên và chỉ nhận tham số `--send <đường dẫn tuyệt đối>` do menu chuột phải Explorer tạo. Đường dẫn đó chỉ là danh sách tạm để xem trước như kéo thả; người dùng vẫn phải bấm gửi, `StartSend` vẫn kiểm tra lại từng nguồn và mã kết nối vẫn do phiên tạo ra. Có thể bật chạy nền trong khay hệ thống: đóng cửa sổ chỉ ẩn cửa sổ, phiên truyền vẫn chạy; menu khay có Mở và Thoát, Thoát vẫn qua xác nhận khi đang truyền. |
 | BE | Một coordinator sở hữu state, revision, deadline, preflight, publish và quyết định hủy. Không phụ thuộc Wails. |
 | ENGINE | Dùng giao thức Croc. Phải có metadata đầy đủ trước payload, cổng đồng ý và tín hiệu kết quả có cấu trúc. Không được ghi đích cuối hoặc phát snapshot UI trực tiếp. |
 | WIN-FS | Kiểm identity/volume, staging, kiểm đường dẫn theo handle, publish no-replace và phục hồi vùng tạm do app sở hữu. |

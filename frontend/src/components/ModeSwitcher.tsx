@@ -1,3 +1,4 @@
+import { tr } from '../i18n.ts'
 export type AppRoute = 'gui' | 'nhan' | 'phien' | 'engine'
 
 export interface SidebarRailProps {
@@ -20,23 +21,23 @@ export function SidebarRail({
   relayLabel,
 }: SidebarRailProps) {
   const routes: { id: AppRoute; label: string; iconId: string }[] = [
-    { id: 'gui', label: 'Gửi tệp', iconId: 'i-send' },
-    { id: 'nhan', label: 'Nhận tệp', iconId: 'i-receive' },
-    { id: 'phien', label: 'Phiên truyền', iconId: 'i-history' },
+    { id: 'gui', label: tr('Gửi tệp'), iconId: 'i-send' },
+    { id: 'nhan', label: tr('Nhận tệp'), iconId: 'i-receive' },
+    { id: 'phien', label: tr('Phiên truyền'), iconId: 'i-history' },
     { id: 'engine', label: 'Croc engine', iconId: 'i-engine' },
   ]
 
   const footTitle = isDesktop
-    ? (isMock ? 'Chế độ mô phỏng' : (crocAvailable ? 'Croc engine' : 'Chưa kết nối'))
-    : 'Chế độ mô phỏng'
+    ? (isMock ? tr('Chế độ mô phỏng') : (crocAvailable ? 'Croc engine' : tr('Chưa kết nối')))
+    : tr('Chế độ mô phỏng')
 
   const footSubtitle = isDesktop
-    ? (isMock ? 'Đang bật mock thủ công' : (relayLabel ? relayLabel : 'Wails desktop IPC'))
-    : 'Không kết nối backend'
+    ? (isMock ? tr('Đang bật mock thủ công') : (relayLabel ? relayLabel : 'Wails desktop IPC'))
+    : tr('Không kết nối backend')
 
   return (
     <aside className="rail">
-      <nav aria-label="Điều hướng">
+      <nav aria-label={tr('Điều hướng')}>
         {routes.map((r) => (
           <button
             key={r.id}

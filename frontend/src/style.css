@@ -1079,3 +1079,32 @@ main {
 .relay-field input, .relay-field select { min-width: 0; width: 100%; padding: 9px; border: 1px solid var(--rule); border-radius: 8px; color: inherit; background: transparent; font: inherit; }
 .relay-settings .button { justify-self: start; }
 .lan-toggle { display:flex; align-items:center; gap:8px; }
+
+.qr-box {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-top: 8px;
+}
+
+.qr-image {
+  background: #ffffff;
+  max-width: 100%;
+  height: auto;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.language-switch {
+  padding: 4px 8px;
+  border: 1px solid var(--rule);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+}

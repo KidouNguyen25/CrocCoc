@@ -1,3 +1,4 @@
+import { tr } from '../i18n.ts'
 import { formatBytes } from '../utils/formatters.ts'
 
 export interface SelectedFileItem {
@@ -19,7 +20,7 @@ export function FileList({ items, onRemove, disabled = false }: FileListProps) {
   if (items.length === 0) return null
 
   return (
-    <ul className="file-list" id="file-list" aria-label="Danh sách tệp">
+    <ul className="file-list" id="file-list" aria-label={tr('Danh sách tệp')}>
       {items.map((item) => (
         <li key={item.id}>
           <span className="file-label">
@@ -34,8 +35,8 @@ export function FileList({ items, onRemove, disabled = false }: FileListProps) {
           <button
             type="button"
             className="icon-button"
-            aria-label={`Bỏ tệp ${item.name}`}
-            title={`Bỏ tệp ${item.name}`}
+            aria-label={tr(`Bỏ tệp ${item.name}`)}
+            title={tr(`Bỏ tệp ${item.name}`)}
             disabled={disabled}
             onClick={() => onRemove(item.id)}
           >

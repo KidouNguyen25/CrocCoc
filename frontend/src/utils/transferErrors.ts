@@ -1,3 +1,5 @@
+import { tr } from '../i18n.ts'
+
 // Stable, user-facing errors. Never echo arbitrary native rejection strings.
 const messages = {
   NOT_INTEGRATED: 'Bộ truyền tệp chưa được tích hợp. Hãy cài bản CrocCoc chính thức.',
@@ -34,5 +36,5 @@ export function describeTransferError(error: unknown, fallback = 'Thao tác th�
     const record = error as { code?: unknown; message?: unknown }
     code = knownCode(record.code) ?? knownCode(record.message)
   }
-  return code ? messages[code] : fallback
+  return tr(code ? messages[code] : fallback)
 }

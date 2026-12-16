@@ -41,7 +41,7 @@ if (-not $wailsPin -or $wailsVersionLine -cne $wailsPin) {
 }
 $goVersion = (& go version)
 $nodeVersion = (& node --version)
-if ($LASTEXITCODE -ne 0 -or $goVersion -notmatch "^go version go1\.27\.4 windows/amd64$" -or $nodeVersion -cne "v24.21.0") { throw "Release requires Go 1.27.4 Windows amd64 and Node 24.21.0." }
+if ($LASTEXITCODE -ne 0 -or $goVersion -notmatch "^go version go1\.27\.5 windows/amd64$" -or $nodeVersion -cne "v24.21.0") { throw "Release requires Go 1.27.5 Windows amd64 and Node 24.21.0." }
 $npmVersion = (& npm --version)
 if ($LASTEXITCODE -ne 0) { throw "Cannot resolve npm version." }
 

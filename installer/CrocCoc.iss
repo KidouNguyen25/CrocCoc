@@ -1,4 +1,4 @@
-; Inno Setup 6. Stage verified by scripts/build-installer.ps1.
+﻿; Inno Setup 6. Stage verified by scripts/build-installer.ps1.
 [Setup]
 AppId={{8F94D7C2-6B3E-4D1A-9C52-7E3A1B4F8C90}
 AppName=CrocCoc
@@ -36,6 +36,15 @@ Source: "{#StageDir}\SHA256SUMS.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\release-manifest.json"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\CrocCoc"; Filename: "{app}\CrocCoc.exe"; WorkingDir: "{app}"
+[Tasks]
+Name: "contextmenu"; Description: "Add ""Gửi bằng CrocCoc"" (Send with CrocCoc) to the Explorer right-click menu"; GroupDescription: "Windows Explorer:"
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\*\shell\CrocCoc"; ValueType: string; ValueData: "Gửi bằng CrocCoc"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\*\shell\CrocCoc"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\CrocCoc.exe"""; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\*\shell\CrocCoc\command"; ValueType: string; ValueData: """{app}\CrocCoc.exe"" --send ""%1"""; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\CrocCoc"; ValueType: string; ValueData: "Gửi bằng CrocCoc"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\CrocCoc"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\CrocCoc.exe"""; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\CrocCoc\command"; ValueType: string; ValueData: """{app}\CrocCoc.exe"" --send ""%1"""; Tasks: contextmenu
 [Code]
 const
   RuntimeKey = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';

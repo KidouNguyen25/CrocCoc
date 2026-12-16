@@ -36,6 +36,7 @@ func main() {
 	_, envPassword := os.LookupEnv("CROCCOC_RELAY_PASSWORD")
 	app.relayEnvLocked = envAddress || envPassword
 	app.transfers = transfer.NewEngineService(engineServiceConfig(app.emitTransferUpdate))
+	app.queueShellSend(parseShellSendArgs(os.Args[1:]))
 	if err := wails.Run(&options.App{
 		Title:       "CrocCoc",
 		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
@@ -48,7 +49,8 @@ func main() {
 		},
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: singleInstanceUUID,
-			OnSecondInstanceLaunch: func(options.SecondInstanceData) {
+			OnSecondInstanceLaunch: func(data options.SecondInstanceData) {
+				app.queueShellSend(parseShellSendArgs(data.Args))
 				app.focusWindow()
 			},
 		},

@@ -1,5 +1,9 @@
+import { tr } from '../i18n.ts'
 import { describeTransferError } from '../utils/transferErrors.ts'
-import { useState } from 'react'
+import { ConnectionQR } from './ConnectionQR.tsx'
+import { useEffect, useRef, useState } from 'react'
+import { estimateSpeed, pushSpeedSample, toSafeBytes } from '../utils/speed.ts'
+import type { SpeedSample } from '../utils/speed.ts'
 import type { TransferUpdate } from '../transfer.ts'
 import { isRunning } from '../transfer.ts'
 import {
@@ -32,6 +36,22 @@ export function TransferProgress({
 }: TransferProgressProps) {
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState('')
+  const [estimatedSpeed, setEstimatedSpeed] = useState<number>()
+  const speedRef = useRef<{ id?: string; samples: SpeedSample[] }>({ samples: [] })
+
+  // The host does not report a rate, so estimate it from successive progress updates.
+  useEffect(() => {
+    const id = update?.transferID
+    if (speedRef.current.id !== id) {
+      speedRef.current = { id, samples: [] }
+      setEstimatedSpeed(undefined)
+    }
+    if (update?.state !== 'TRANSFERRING') return
+    const bytes = toSafeBytes(update.bytesTransferred)
+    if (bytes === undefined) return
+    speedRef.current.samples = pushSpeedSample(speedRef.current.samples, Date.now(), bytes)
+    setEstimatedSpeed(estimateSpeed(speedRef.current.samples))
+  }, [update])
 
   if (!update || update.state === 'IDLE') return null
 
@@ -51,14 +71,15 @@ export function TransferProgress({
   const computedProgress = computeProgressPercent(bytesTransferred, bytesTotal) ?? (!isDesktop && typeof progress === 'number' && Number.isFinite(progress) && progress >= 0 && progress <= 100 ? progress : undefined)
   const active = isRunning(state)
   const codeToShow = update.connectionCode || connectionCode
-  const eta = calculateETA(bytesTransferred, bytesTotal, bytesPerSecond)
+  const speed = bytesPerSecond ?? (state === 'TRANSFERRING' ? estimatedSpeed : undefined)
+  const eta = state === 'TRANSFERRING' ? calculateETA(bytesTransferred, bytesTotal, speed) : ''
 
   const handleCopyCode = async () => {
     if (!codeToShow) return
     setCopyError('')
     if (isDesktop) {
       if (!onCopySendCode) {
-        setCopyError('Chưa xác minh được chế độ sao chép an toàn. Vui lòng đọc mã trực tiếp trên màn hình.')
+        setCopyError(tr('Chưa xác minh được chế độ sao chép an toàn. Vui lòng đọc mã trực tiếp trên màn hình.'))
         return
       }
       try {
@@ -67,7 +88,7 @@ export function TransferProgress({
         setTimeout(() => setCopied(false), 2000)
       } catch (err) {
         setCopyError(
-          describeTransferError(err, 'Không thể sao chép mã an toàn (COPY_UNSAFE). Vui lòng đọc mã trực tiếp trên màn hình.'),
+          describeTransferError(err, tr('Không thể sao chép mã an toàn (COPY_UNSAFE). Vui lòng đọc mã trực tiếp trên màn hình.')),
         )
       }
       return
@@ -77,7 +98,7 @@ export function TransferProgress({
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
-      setCopyError('Không thể sao chép trong chế độ xem trước. Vui lòng chép thủ công.')
+      setCopyError(tr('Không thể sao chép trong chế độ xem trước. Vui lòng chép thủ công.'))
     }
   }
 
@@ -87,7 +108,7 @@ export function TransferProgress({
       <div className="status-header">
         <div className="status-badge-inline">
           <span className={`status-dot dot-${state.toLowerCase()} ${active ? 'pulse' : ''}`} />
-          <span className="state-name">{STATE_LABELS[state] || state}</span>
+          <span className="state-name">{tr(STATE_LABELS[state] || state)}</span>
         </div>
         {active ? (
           <button
@@ -95,25 +116,25 @@ export function TransferProgress({
             className="button danger"
             onClick={onCancel}
             disabled={state === 'FINALIZING' || state === 'CANCELLING'}
-            title={state === 'FINALIZING' ? 'Đã qua mốc hủy phiên' : 'Hủy phiên truyền tệp này'}
+            title={state === 'FINALIZING' ? tr('Đã qua mốc hủy phiên') : tr('Hủy phiên truyền tệp này')}
           >
-            Hủy phiên
+            {tr('Hủy phiên')}
           </button>
         ) : (
           <button
             type="button"
             className="button secondary"
             onClick={onReset}
-            title="Tạo phiên mới"
+            title={tr('Tạo phiên mới')}
           >
-            {direction === 'send' ? 'Gửi tệp khác' : 'Nhận tệp khác'}
+            {direction === 'send' ? tr('Gửi tệp khác') : tr('Nhận tệp khác')}
           </button>
         )}
       </div>
 
       {/* Description / Message */}
       <p className="status-desc">
-        {error ? describeTransferError(error, STATE_DESCRIPTIONS[state]) : message || STATE_DESCRIPTIONS[state]}
+        {error ? describeTransferError(error, STATE_DESCRIPTIONS[state]) : tr(message || STATE_DESCRIPTIONS[state])}
       </p>
 
       {/* Progress Bar during active transfer */}
@@ -134,7 +155,7 @@ export function TransferProgress({
       {(state === 'TRANSFERRING' || state === 'FINALIZING' || state === 'COMPLETED') && (
         <div className="transfer-metrics">
           {currentFile && (
-            <span title={currentFile}>Tệp: {currentFile}</span>
+            <span title={currentFile}>{tr('Tệp:')} {currentFile}</span>
           )}
           {bytesTransferred !== undefined && (
             <span>
@@ -143,10 +164,10 @@ export function TransferProgress({
               {computedProgress !== undefined && ` (${Math.round(computedProgress)}%)`}
             </span>
           )}
-          {bytesPerSecond !== undefined && bytesPerSecond > 0 && (
-            <span>Tốc độ: {formatSpeed(bytesPerSecond)}</span>
+          {speed !== undefined && speed > 0 && (
+            <span>{tr('Tốc độ:')} {formatSpeed(speed)}</span>
           )}
-          {eta && <span>Còn ~{eta}</span>}
+          {eta && <span>{tr('Còn')} ~{eta}</span>}
         </div>
       )}
 
@@ -159,20 +180,21 @@ export function TransferProgress({
             </div>
           )}
           <p className="panel-note" style={{ margin: '4px 0 0' }}>
-            Chia sẻ mã với người nhận. Quá trình truyền sẽ tự động bắt đầu khi người nhận kết nối.
+            {tr('Chia sẻ mã với người nhận. Quá trình truyền sẽ tự động bắt đầu khi người nhận kết nối.')}
           </p>
+          <ConnectionQR code={codeToShow} key={update.transferID} />
         </div>
       )}
 
       {/* Warnings */}
       {partialOutput && (
         <div className="error-alert" role="alert" style={{ marginTop: '8px', marginBottom: 0 }}>
-          <span>⚠ Thư mục đích có thể chứa tệp chưa hoàn chỉnh. Hãy kiểm tra trước khi thử lại.</span>
+          <span>{tr('⚠ Thư mục đích có thể chứa tệp chưa hoàn chỉnh. Hãy kiểm tra trước khi thử lại.')}</span>
         </div>
       )}
       {cleanupPending && (
         <div className="error-alert" role="alert" style={{ marginTop: '8px', marginBottom: 0 }}>
-          <span>⚠ Hệ thống đang dọn tài nguyên phiên trước. Phiên mới tạm thời bị khóa.</span>
+          <span>{tr('⚠ Hệ thống đang dọn tài nguyên phiên trước. Phiên mới tạm thời bị khóa.')}</span>
         </div>
       )}
     </div>
