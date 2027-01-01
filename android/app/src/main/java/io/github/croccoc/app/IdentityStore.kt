@@ -1,6 +1,7 @@
 package io.github.croccoc.app
 
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -151,8 +152,9 @@ class IdentityManager(
     private val encodeB64: (ByteArray) -> String = { java.util.Base64.getEncoder().encodeToString(it) },
     private val decodeB64: (String) -> ByteArray = { java.util.Base64.getDecoder().decode(it) },
     private val onPersist: (String) -> Unit = {},
+    val defaultName: String = "Android",
 ) {
-    var displayName: String = "Android Device"
+    var displayName: String = defaultName
         private set
     var visibility: String = VISIBILITY_EVERYONE
         private set
@@ -554,6 +556,7 @@ class IdentityStore private constructor(context: Context) {
         encodeB64 = { Base64.encodeToString(it, Base64.NO_WRAP) },
         decodeB64 = { Base64.decode(it, Base64.NO_WRAP) },
         onPersist = { prefs.edit().putString("state", it).apply() },
+        defaultName = runCatching { IdentityCodec.sanitizeName(Build.MODEL) }.getOrDefault("Android"),
     ).also {
         it.loadState(prefs.getString("state", "") ?: "")
     }

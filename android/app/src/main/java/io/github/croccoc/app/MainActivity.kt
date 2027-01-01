@@ -470,7 +470,7 @@ class MainActivity : ComponentActivity() {
                 )
                 Button(
                     onClick = {
-                        runCatching { identityStore.manager.updateDisplayName(deviceName.ifBlank { "Android Device" }) }
+                        runCatching { identityStore.manager.updateDisplayName(deviceName.ifBlank { identityStore.manager.defaultName }) }
                         runtime.onboardingDone = true
                         onComplete()
                     },
@@ -1896,14 +1896,14 @@ class MainActivity : ComponentActivity() {
                         }
                         Button(
                             onClick = {
-                                runCatching { identityStore.manager.updateDisplayName(deviceName.ifBlank { "Android Device" }) }
+                                runCatching { identityStore.manager.updateDisplayName(deviceName.ifBlank { identityStore.manager.defaultName }) }
                                 deviceName = identityStore.manager.displayName
                                 expandIdentity = false
                             },
                             modifier = Modifier.fillMaxWidth().height(42.dp),
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = palette.amber, contentColor = palette.amberInk),
-                        ) { Text(stringResource(R.string.relay_save), fontWeight = FontWeight.Bold) }
+                        ) { Text(stringResource(R.string.save), fontWeight = FontWeight.Bold) }
                     }
                 }
             }

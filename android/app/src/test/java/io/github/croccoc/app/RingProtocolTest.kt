@@ -139,10 +139,10 @@ class RingProtocolTest {
     @Test
     fun aPairingCodeOfTheDesktopAppIsAccepted() {
         // Made by backend/identity on Windows.
-        val raw = """{"version":1,"deviceID":"083dc66e6d7586e0","displayName":"Windows PC","publicKey":"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQH/PFEmrH5SUrLt5KnXtsUCyX0Anw+2z6CfqHDiCOp0MU3b1OPEgPlgjyJqOYzfZl6P4ANdNMs8nfVKiOuhV7A==","nonce":"dda38c59ad3f8325f94aaa086a8f4dc7","issuedAtMs":1798779958945,"expiresAtMs":1798780078945,"signature":"MEQCIFYnO95v4tZppPDcVFZBXeOPvOEQtxetuuGGwYm5K8NAAiBmiusUWuCCoQBdeCiMmbBOOx1Vq5pmzw7mi29T53NTPg==","hosts":["192.168.1.20"]}"""
+        val raw = """{"version":1,"deviceID":"852658c116b1789c","displayName":"Máy bàn của Đức","publicKey":"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDA1B8vTePetan9HGsiGhTweTxgbRM22Ahx5F+ZaqjzYhEJBgJwlQ7fIlJE3/hWlYWV5L0Cigzat2XUtBr/KAZg==","nonce":"f1e6ca87b095ffdc2bb2da68ac63e06b","issuedAtMs":1798793889049,"expiresAtMs":1798794009049,"signature":"MEUCIDO4VuL/IFCERlXCcAsGpQL5K3lsxaqNF4c9NkuC9UQvAiEA8w1hHqpX4YAeWRWqdfjxNMSzlzV/ReJfqDUj0uD1+8c=","hosts":["192.168.1.20"]}"""
         val payload = PairingPayload.fromJson(raw)
         val mine = testIdentity("Mine") { payload.issuedAtMs + 1_000 }
-        assertEquals("Windows PC", mine.verifyAndPair(payload).displayName)
+        assertEquals("Máy bàn của Đức", mine.verifyAndPair(payload).displayName)
         assertEquals(listOf("192.168.1.20"), payload.hosts)
     }
 

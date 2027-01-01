@@ -62,6 +62,12 @@ class QrDecoderTest {
     }
 
     @Test
+    fun keepsAccents() {
+        val name = "Máy bàn của Đức"
+        assertEquals(name, QrDecoder.read(QrEncoder.encode(name)!!))
+    }
+
+    @Test
     fun repairsDamagedModules() {
         val text = sample(300)
         val matrix = QrEncoder.encode(text)!!

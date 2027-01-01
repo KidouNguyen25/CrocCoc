@@ -1,5 +1,9 @@
 import qrcode from 'qrcode-generator'
 
+// The library keeps only the low byte of each character by default, which breaks
+// device names with accents.
+qrcode.stringToBytes = text => Array.from(new TextEncoder().encode(text))
+
 export const QR_QUIET_ZONE = 4
 // Pairing texts hold a key and a signature. Denser codes are hard to scan.
 const MAX_QR_TEXT = 900
