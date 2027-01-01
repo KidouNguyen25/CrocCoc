@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 — Windows x64 và Android (chưa phát hành)
+## 0.4.0 — Windows x64 (2027-01-01)
 
 ### Product
 - Ghép đôi thiết bị một lần bằng mã QR hoặc mã dán. Sau đó gửi tệp, thư mục và văn bản bằng một chạm, không cần mã kết nối.
@@ -28,7 +28,7 @@
 
 ### Known limits
 - Điện thoại không làm relay, nên hai điện thoại luôn truyền qua relay đã cấu hình.
-- Bản Android mới có APK debug, chưa ký phát hành. Chưa nghiệm thu trên điện thoại thật.
+- Ứng dụng Android chưa phát hành: mới có APK debug, chưa nghiệm thu trên điện thoại thật.
 - Hành động ngủ và tắt máy chưa được chạy thử tới bước cuối.
 - Windows Firewall có thể hỏi quyền khi ứng dụng mở cổng trong mạng nội bộ.
 
