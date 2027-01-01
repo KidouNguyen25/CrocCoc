@@ -52,3 +52,51 @@ func TestDiscoveryCacheBoundsExpiryAndStop(t *testing.T) {
 	s.merge(r,[]record{{id:"aabbccdd00112233",ttl:30}},now)
 	if snap:=s.Snapshot();snap.Enabled||len(snap.Peers)!=0 {t.Fatal("disabled discovery still active")}
 }
+
+func TestDiscoveryVisibilityAndManualPeerValidation(t *testing.T) {
+	s := &Service{}
+	s.SetVisibility("hidden")
+	if err := s.Enable(); err != ErrUnavailable {
+		t.Fatalf("expected hidden mode to refuse advertising, got %v", err)
+	}
+	if snap := s.Snapshot(); snap.Visibility != "hidden" || snap.Enabled {
+		t.Fatalf("unexpected snapshot in hidden mode: %+v", snap)
+	}
+	s.SetVisibility("trusted")
+	if snap := s.Snapshot(); snap.Visibility != "trusted" {
+		t.Fatalf("expected trusted visibility, got %+v", snap)
+	}
+	if host, port, err := ValidateManualPeer("192.168.1.42:9009"); err != nil || host != "192.168.1.42" || port != 9009 {
+		t.Fatalf("expected valid LAN peer, got host=%q port=%d err=%v", host, port, err)
+	}
+	for _, bad := range []string{"", "0.0.0.0:9009", "224.0.0.1:9009", "192.168.1.1:0", "192.168.1.1:99999", "host\nname:9009"} {
+		if _, _, err := ValidateManualPeer(bad); err == nil {
+			t.Fatalf("expected invalid manual peer %q rejected", bad)
+		}
+	}
+}
+
+func TestPresenceIDIsAnnouncedAndSightingsKeepTheAddress(t *testing.T) {
+	r := &run{id: "0011223344556677", peers: map[string]time.Time{}, addresses: map[string]string{}, ctx: context.Background()}
+	s := &Service{active: r}
+	id := "aaaaaaaaaaaaaaaa"
+	s.SetPresence(func(time.Time) string { return id })
+	for _, want := range []string{"aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"} {
+		id = want
+		if _, records := parsePacket(s.announcement(r)); len(records) != 1 || records[0].id != want {
+			t.Fatalf("announced %v, want %s", records, want)
+		}
+	}
+	id = "not an id"
+	if _, records := parsePacket(s.announcement(r)); records[0].id != "bbbbbbbbbbbbbbbb" {
+		t.Fatal("an invalid presence ID was announced")
+	}
+	s.merge(r, []record{{id: "cccccccccccccccc", ttl: 30, ip: "192.168.1.7"}}, time.Now())
+	if got := s.Sightings(); len(got) != 1 || got[0].IP != "192.168.1.7" {
+		t.Fatalf("sightings %v", got)
+	}
+	s.merge(r, []record{{id: "cccccccccccccccc", ttl: 0}}, time.Now())
+	if len(s.Sightings()) != 0 || len(r.addresses) != 0 {
+		t.Fatal("a departed device kept its address")
+	}
+}

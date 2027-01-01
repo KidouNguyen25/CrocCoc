@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,20 +74,41 @@ func publishAuditedRoots(lease *DestinationLease, stage *ReceiveStage, entries [
 			_ = stage.setOwnershipStatus("partial")
 			return result, ErrInvalidStaging
 		}
-		err = renameNativeNoReplace(from, dest, entry.Path)
+		name, err := publishRoot(from, dest, entry, lease.renameTaken)
 		closeErr := windows.CloseHandle(from)
 		if err != nil || closeErr != nil {
 			result.Partial = len(result.Published) > 0 || err == nil
 			_ = stage.setOwnershipStatus("partial")
 			return result, ErrPublishFailed
 		}
-		result.Published = append(result.Published, entry.Path)
+		result.Published = append(result.Published, name)
 	}
 	if err := stage.setOwnershipStatus("published"); err != nil {
 		result.Partial = len(result.Published) > 0
 		return result, ErrUnsafeStorage
 	}
 	return result, nil
+}
+
+// publishRoot moves one staged root into the destination and returns the name
+// it got. Every attempt is a no-replace rename, so a name taken in the meantime
+// only leads to the next number.
+func publishRoot(from, dest windows.Handle, entry ManifestEntry, renameTaken bool) (string, error) {
+	err := renameNativeNoReplace(from, dest, entry.Path)
+	stem, ext := entry.Path, ""
+	if !entry.Directory {
+		ext = filepath.Ext(entry.Path)
+		stem = strings.TrimSuffix(entry.Path, ext)
+		if stem == "" {
+			stem, ext = ext, ""
+		}
+	}
+	name := entry.Path
+	for i := 1; renameTaken && errors.Is(err, errPublishNameTaken) && i < 1000; i++ {
+		name = fmt.Sprintf("%s (%d)%s", stem, i, ext)
+		err = renameNativeNoReplace(from, dest, name)
+	}
+	return name, err
 }
 
 func explicitRootItems(entries []ManifestEntry) ([]ManifestEntry, error) {

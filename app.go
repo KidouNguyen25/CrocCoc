@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"croccoc/backend/discovery"
+	"croccoc/backend/identity"
 	"croccoc/backend/transfer"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -17,16 +18,22 @@ type App struct {
 	notifications  notificationState
 	relayEnvLocked bool
 	discovery      discovery.Service
+	productMu      sync.Mutex
+	identityMgr    *identity.Manager
+	policyStore    *transfer.RuntimePolicyStore
+	sendQueue      *transfer.SendQueue
+	productDir     string
 	mu             sync.RWMutex
 	ctx            context.Context
 	lastTransferID string
 	shellSend      shellSendQueue
+	connect        connectState
 	tray           trayState
 	confirmClose   func(ctx context.Context, state transfer.State) bool
 }
 
 func newApp(transfers transfer.Service) *App {
-	return &App{transfers: transfers}
+	return &App{transfers: transfers, connect: newConnectState()}
 }
 
 func (a *App) GetCrocInfo() transfer.CrocInfo {
@@ -61,6 +68,11 @@ func (a *App) ResumeTransfer(transferID string) (string, error) {
 }
 
 func (a *App) StartSend(paths []string) (string, error) {
+	return a.startSession(func() (string, error) { return a.transfers.StartSend(paths) })
+}
+
+// startSession runs start unless the app is closing or updating.
+func (a *App) startSession(start func() (string, error)) (string, error) {
 	a.updates.mu.Lock()
 	defer a.updates.mu.Unlock()
 	if a.updates.closed || a.updates.applying {
@@ -69,7 +81,7 @@ func (a *App) StartSend(paths []string) (string, error) {
 	if a.updates.cancel != nil {
 		a.updates.cancel()
 	}
-	id, err := a.transfers.StartSend(paths)
+	id, err := start()
 	if err == nil && id != "" {
 		a.setLastTransferID(id)
 	}
@@ -77,17 +89,13 @@ func (a *App) StartSend(paths []string) (string, error) {
 }
 
 func (a *App) StartReceive(code, outputDir string) (string, error) {
-	a.updates.mu.Lock()
-	defer a.updates.mu.Unlock()
-	if a.updates.closed || a.updates.applying {
-		return "", transfer.ErrBusy
+	outputDir, err := a.organizedDir(outputDir, "")
+	if err != nil {
+		return "", err
 	}
-	if a.updates.cancel != nil {
-		a.updates.cancel()
-	}
-	id, err := a.transfers.StartReceive(code, outputDir)
+	id, err := a.startSession(func() (string, error) { return a.transfers.StartReceive(code, outputDir) })
 	if err == nil && id != "" {
-		a.setLastTransferID(id)
+		a.rememberReceiveDir(id, outputDir)
 	}
 	return id, err
 }
@@ -328,6 +336,7 @@ func (a *App) shutdown() {
 	a.closeNotifications()
 	a.closeTray()
 	a.closeUpdates()
+	a.stopBackground()
 	a.discovery.Disable()
 	if controller, ok := a.transfers.(transfer.EngineController); ok {
 		controller.Shutdown()
@@ -335,6 +344,7 @@ func (a *App) shutdown() {
 }
 
 func (a *App) emitTransferUpdate(update transfer.Update) {
+	a.observeTransfer(update)
 	a.mu.RLock()
 	ctx := a.ctx
 	a.mu.RUnlock()
@@ -342,7 +352,10 @@ func (a *App) emitTransferUpdate(update transfer.Update) {
 		return
 	}
 	wailsruntime.EventsEmit(ctx, transfer.UpdateEvent, update)
-	a.notifications.send(update)
+	// observeTransfer announces an offer, unless it is accepted automatically.
+	if update.State != transfer.AwaitingAcceptance {
+		a.notifications.send(update)
+	}
 }
 
 // InspectDroppedPaths only produces a preview; StartSend still enforces all

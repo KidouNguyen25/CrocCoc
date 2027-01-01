@@ -64,7 +64,7 @@ export function StoreVerificationPanel({
   const isStoreChannel = verification.result?.channel === 'microsoft-store'
 
   return (
-    <div style={{ marginTop: '16px' }}>
+    <div className="trust-block">
       <strong>{tr('Xác thực Microsoft Store')}</strong>
       <p className="panel-note" role="status" aria-live="polite">
         {verification.checking

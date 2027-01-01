@@ -37,6 +37,16 @@ func NewCoordinatorRegistry(maxActive, maxHistory int) *CoordinatorRegistry {
 	}
 }
 
+// SetMaxActive changes how many new sessions are admitted. Running sessions stay.
+func (r *CoordinatorRegistry) SetMaxActive(limit int) {
+	if r == nil || limit < 1 {
+		return
+	}
+	r.mu.Lock()
+	r.maxActive = limit
+	r.mu.Unlock()
+}
+
 func (r *CoordinatorRegistry) Begin() (SessionSnapshot, error) {
 	return r.begin(func(c *Coordinator) (SessionSnapshot, error) { return c.Begin() })
 }

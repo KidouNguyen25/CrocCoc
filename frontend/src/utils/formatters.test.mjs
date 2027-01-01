@@ -35,6 +35,14 @@ test('calculateETA estimates remaining time based on progress and rate', () => {
   assert.equal(calculateETA(0, 1000, 0), '')
 })
 
+test('ETA uses exact wire byte differences and rejects invalid metadata', () => {
+  assert.equal(calculateETA('9007199254740992', '9007199254740993', 1), '1s')
+  for (const value of ['', '0x10', '-1', '1e3', Infinity, 0.5]) {
+    assert.equal(calculateETA(value, 1000, 100), '')
+  }
+  assert.equal(calculateETA(0, 1000, Infinity), '')
+})
+
 test('STATE_LABELS covers all TransferState states', () => {
   const states = [
     'IDLE', 'PREPARING', 'WAITING_FOR_PEER', 'AWAITING_ACCEPTANCE',

@@ -5,6 +5,7 @@ package transfer
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,8 +21,10 @@ type engineSession struct {
 	id               string
 	relayAddress     string
 	relayPassword    string
+	notResumable     bool
 	cancel           context.CancelFunc
 	done             chan struct{}
+	waiting          chan struct{} // closed when the send worker joins the relay
 	decision         chan receiveDecision
 	pending          *nativeReceiveOffer
 	stage            *ReceiveStage
@@ -77,12 +80,48 @@ func NewEngineService(config EngineServiceConfig) EngineController {
 	if recoveryErr == nil {
 		workerPin, _ = pinWorkerExecutable(config.WorkerPath, PinnedWorkerSHA256)
 	}
-	return &engineService{
-		cfg: config, worker: NewWorkerClient(config.WorkerPath),
+	worker := NewWorkerClient(config.WorkerPath)
+	service := &engineService{
+		cfg: config, worker: worker,
 		workerPin: workerPin, recoveryErr: recoveryErr,
 		coordinator: NewCoordinatorRegistry(DefaultMaxConcurrentTransfers, DefaultTransferHistoryLimit),
 		sessions:    make(map[string]*engineSession), sendCode: make(map[string]string),
 		resourceLocks: newResourceLockTable(),
+	}
+	worker.uploadLimit = func() int64 { return int64(service.policy().UploadLimitKBps) * 1024 }
+	return service
+}
+
+func (s *engineService) policy() RuntimePolicy {
+	if s.cfg.Policy == nil {
+		return DefaultRuntimePolicy()
+	}
+	return s.cfg.Policy()
+}
+
+func (s *engineService) atCapacityLocked() bool {
+	limit := s.policy().EffectiveConcurrency(false)
+	s.coordinator.SetMaxActive(limit)
+	return len(s.sessions)+s.preflightCount >= limit
+}
+
+// admitSession picks the relay for a new session. A relay override must not
+// depend on the configured relay, so it uses the same admission as a resume.
+func (s *engineService) admitSession(options SessionOptions) (context.Context, context.CancelFunc, error) {
+	if options == (SessionOptions{}) {
+		return s.beginPreflight()
+	}
+	if !ValidRelayEndpoint(options.RelayAddress) || !ValidRelayPassword(options.RelayPassword) {
+		return nil, nil, ErrInvalidInput
+	}
+	return s.beginResumePreflight()
+}
+
+func (s *engineService) applyRelay(session *engineSession, options SessionOptions) {
+	session.relayAddress, session.relayPassword = s.cfg.RelayAddress, s.cfg.RelayPassword
+	if options != (SessionOptions{}) {
+		session.relayAddress, session.relayPassword = options.RelayAddress, options.RelayPassword
+		session.notResumable = true
 	}
 }
 
@@ -124,8 +163,7 @@ func (s *engineService) beginPreflight() (context.Context, context.CancelFunc, e
 	}
 	// Admit a bounded number of independent preparations. Cleanup-pending
 	// sessions continue to consume capacity and retain their resource locks.
-	if s.preflightCount >= DefaultMaxConcurrentTransfers ||
-		len(s.sessions)+s.preflightCount >= DefaultMaxConcurrentTransfers {
+	if s.atCapacityLocked() {
 		return nil, nil, ErrBusy
 	}
 	if s.preflightCount == 0 {
@@ -162,7 +200,11 @@ func (s *engineService) acquireResourceLocksLocked(id string, paths []string) er
 }
 
 func (s *engineService) StartSend(paths []string) (string, error) {
-	preparationCtx, preparationCancel, err := s.beginPreflight()
+	return s.StartSendWith(paths, SessionOptions{})
+}
+
+func (s *engineService) StartSendWith(paths []string, options SessionOptions) (string, error) {
+	preparationCtx, preparationCancel, err := s.admitSession(options)
 	if err != nil {
 		return "", err
 	}
@@ -239,13 +281,14 @@ func (s *engineService) StartSend(paths []string) (string, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	session := &engineSession{
-		id:           waiting.TransferID,
-		relayAddress: s.cfg.RelayAddress, relayPassword: s.cfg.RelayPassword,
+		id:         waiting.TransferID,
 		cancel:     cancel,
 		done:       make(chan struct{}),
+		waiting:    make(chan struct{}),
 		sources:    sources,
 		bytesTotal: manifestTotalBytes(manifest),
 	}
+	s.applyRelay(session, options)
 	session.resumeData = &ResumeSessionData{
 		Role: ResumeRoleSend, ConnectionCode: code,
 		RelayAddress: session.relayAddress, RelayPassword: session.relayPassword,
@@ -260,15 +303,38 @@ func (s *engineService) StartSend(paths []string) (string, error) {
 	return session.id, nil
 }
 
+// WaitSendReady returns when the send worker joins the relay, so the other
+// device can be told the code. It fails when the send ends before that.
+func (s *engineService) WaitSendReady(ctx context.Context, transferID string) error {
+	s.mu.Lock()
+	session := s.sessions[transferID]
+	s.mu.Unlock()
+	if session == nil || session.waiting == nil {
+		return ErrTransferFailed
+	}
+	select {
+	case <-session.waiting:
+		return nil
+	case <-session.done:
+		return ErrTransferFailed
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (s *engineService) runSend(ctx context.Context, session *engineSession, code string, paths []string, manifestDigest, resumeRoom string) {
 	defer close(session.done)
 	id := session.id
 	payloadStarted := false
+	worker := *s.worker
+	if session.waiting != nil {
+		worker.onWaiting = sync.OnceFunc(func() { close(session.waiting) })
+	}
 	err := retryRelaySetup(ctx, func() bool {
 		current, ok := s.coordinator.Snapshot(id)
 		return ok && current.State == WaitingForPeer && !payloadStarted
 	}, func() error {
-		return s.worker.SendResumable(ctx, code, session.relayAddress, session.relayPassword,
+		return worker.SendResumable(ctx, code, session.relayAddress, session.relayPassword,
 			paths, manifestDigest, resumeRoom,
 			func(metadata ResumeMetadata) error { return s.persistResumeMetadata(session, metadata) },
 			func() {
@@ -337,7 +403,7 @@ func (s *engineService) startDestinationProbe(dir string, probe func(string) err
 		s.mu.Unlock()
 		return nil, ErrWorkerUnavailable
 	}
-	if s.destinationProbeCount >= DefaultMaxConcurrentTransfers {
+	if s.destinationProbeCount >= s.policy().EffectiveConcurrency(false) {
 		s.mu.Unlock()
 		return nil, ErrBusy
 	}
@@ -355,7 +421,21 @@ func (s *engineService) startDestinationProbe(dir string, probe func(string) err
 }
 
 func (s *engineService) StartReceive(code, outputDir string) (string, error) {
-	preparationCtx, preparationCancel, err := s.beginPreflight()
+	return s.StartReceiveWith(code, outputDir, SessionOptions{})
+}
+
+// receiveLockPath lets several transfers land in one folder when names are
+// made unique. The path is inside the folder, so sending that folder at the
+// same time is still refused.
+func (s *engineService) receiveLockPath(transferID, outputDir string) string {
+	if s.policy().CollisionPolicy == CollisionRename {
+		return filepath.Join(outputDir, ".croccoc-"+transferID)
+	}
+	return outputDir
+}
+
+func (s *engineService) StartReceiveWith(code, outputDir string, options SessionOptions) (string, error) {
+	preparationCtx, preparationCancel, err := s.admitSession(options)
 	if err != nil {
 		return "", err
 	}
@@ -400,7 +480,7 @@ func (s *engineService) StartReceive(code, outputDir string) (string, error) {
 		s.mu.Unlock()
 		return "", err
 	}
-	if err := s.acquireResourceLocksLocked(started.TransferID, []string{outputDir}); err != nil {
+	if err := s.acquireResourceLocksLocked(started.TransferID, []string{s.receiveLockPath(started.TransferID, outputDir)}); err != nil {
 		s.coordinator.Discard(started.TransferID)
 		s.mu.Unlock()
 		return "", err
@@ -417,12 +497,12 @@ func (s *engineService) StartReceive(code, outputDir string) (string, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	session := &engineSession{
-		id:           waiting.TransferID,
-		relayAddress: s.cfg.RelayAddress, relayPassword: s.cfg.RelayPassword,
+		id:       waiting.TransferID,
 		cancel:   cancel,
 		done:     make(chan struct{}),
 		decision: make(chan receiveDecision, 1),
 	}
+	s.applyRelay(session, options)
 	s.sessions[session.id] = session
 	s.mu.Unlock()
 	s.emit(waiting, "", "")
@@ -438,7 +518,8 @@ func (s *engineService) runReceive(ctx context.Context, session *engineSession, 
 	decide := func(offer ReceiveOffer) (bool, string, error) {
 		offerSeen = true
 		preparationStarted := time.Now()
-		pending, snapshot, presentedOffer, err := presentNativeReceiveOfferWithID(s.coordinator.For(session.id), session.id, outputDir, offerToManifest(offer), offer.OfferID, offer.Selective)
+		pending, snapshot, presentedOffer, err := presentNativeReceiveOfferWithID(s.coordinator.For(session.id), session.id, outputDir, offerToManifest(offer), offer.OfferID,
+			s.policy().CollisionPolicy == CollisionRename, offer.Selective)
 		if err != nil {
 			return false, "", err
 		}

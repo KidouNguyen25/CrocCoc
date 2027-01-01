@@ -75,17 +75,197 @@ export type ResumeSessionSummary = {
   fileCount: number
   totalBytes: string
 }
-export type LANDiscoverySnapshot = { enabled: boolean; localLabel?: string; peers: {label: string}[] }
+export type LANDiscoverySnapshot = { enabled: boolean; visibility?: string; localLabel?: string; peers: {label: string}[] }
+export type VisibilityMode = 'everyone' | 'trusted' | 'hidden'
+export type DeviceIdentity = {
+  deviceID: string
+  displayName: string
+  label: string
+  publicKey: string
+  keyVersion: number
+  visibility: VisibilityMode
+  createdAt: string
+}
+export type PeerPermissions = { autoReceive: boolean; clipboardSync: boolean; maxAutoBytes: number }
+export type TrustedPeer = {
+  deviceID: string
+  displayName: string
+  label: string
+  publicKey: string
+  closeFriend: boolean
+  permissions: PeerPermissions
+  blocked: boolean
+  requiresRevalidation: boolean
+  identityChanged: boolean
+  pairedAt: string
+  lastSeenAt: string
+  platform?: string
+  lastHost?: string
+}
+/** A paired device with its real network state. */
+export type DeviceView = TrustedPeer & { online: boolean; busy: boolean }
+export type PairResult = { peer: TrustedPeer; mutual: boolean }
+export type InboxItem = {
+  id: string
+  peerID: string
+  peerName: string
+  kind: 'text' | 'url' | 'clipboard'
+  body: string
+  receivedAt: string
+}
+/** A transfer between paired devices that did not start from a form. */
+export type StartedTransfer = {
+  transferID: string
+  direction: 'send' | 'receive'
+  peerID: string
+  peerName: string
+  route: 'sender' | 'receiver' | 'default'
+  label: string
+}
+export type StatsDay = {
+  date: string
+  sentBytes: number
+  receivedBytes: number
+  sentCount: number
+  receivedCount: number
+  failedCount: number
+}
+export type TransferStats = { days: StatsDay[]; today: StatsDay; total: StatsDay; bestBytesPerSec: number }
+export type DiagnosticCheck = {
+  id: 'engine' | 'relay' | 'network' | 'ring' | 'lanRelay' | 'devices' | 'receiveDir'
+  level: 'ok' | 'warn' | 'fail'
+  detail: string
+}
+export type JunkResult = { entries: number; bytes: number }
+export type FinishCountdown = { active: boolean; action?: 'sleep' | 'shutdown'; seconds?: number }
+/** Events that the desktop host sends, with their payloads. */
+export interface DesktopEvents {
+  'devices:update': DeviceView[]
+  'inbox:text': InboxItem
+  'transfer:started': StartedTransfer
+  'queue:update': QueueItem[]
+  'find:ring': { active: boolean; name?: string }
+  'finish:countdown': FinishCountdown
+  'watch:queued': QueueItem
+  'watch:failed': string
+}
+export type PairingChallenge = {
+  version: number
+  deviceID: string
+  displayName: string
+  publicKey: string
+  nonce: string
+  issuedAtMs: number
+  expiresAtMs: number
+  signature: string
+  hosts?: string[]
+}
+export type NotificationPrefs = {
+  enabled: boolean
+  incoming: boolean
+  completed: boolean
+  failed: boolean
+  cancelled: boolean
+}
+export type RuntimePolicy = {
+  version: number
+  defaultReceiveDir: string
+  collisionPolicy: 'rename' | 'reject'
+  powerMode: 'maximum' | 'balanced' | 'battery_saver'
+  routeMode: 'auto' | 'p2p_only'
+  maxConcurrency: number
+  uploadLimitKBps: number
+  downloadLimitKBps: number
+  allowMobileData: boolean
+  autoDiscovery: boolean
+  historyRetentionDays: number
+  historyMaxItems: number
+  crashReportingOptIn: boolean
+  notifications: NotificationPrefs
+  quietHours: { enabled: boolean; from: string; to: string }
+  organizeMode: 'none' | 'date' | 'device'
+  keepAwake: boolean
+  finishAction: 'none' | 'sleep' | 'shutdown'
+  smartZip: boolean
+  watchDir: string
+  watchPeerID: string
+  lanDirect: boolean
+}
+export type QueueRecipient = { deviceID: string; label: string; state: string; lastError?: string }
+export type QueueItem = {
+  id: string
+  kind: 'file' | 'folder' | 'text' | 'url' | 'contact'
+  label: string
+  sourceRefs: string[]
+  keepCopy: boolean
+  recipients: QueueRecipient[]
+  priority: number
+  state: 'pending' | 'paused' | 'sending' | 'completed' | 'failed' | 'cancelled' | 'expired'
+  attempts: number
+  lastError?: string
+  nextAttemptAt: string
+  createdAt: string
+  expiresAt: string
+  updatedAt: string
+}
+export type DangerCheckResult = { name: string; dangerous: boolean }
+export type ManualPeerResult = { host: string; port: number }
 export interface TransferClient {
+  listDevices?(): Promise<DeviceView[]>
+  sendToDevices?(deviceIDs: string[], paths: string[], zip: boolean): Promise<QueueItem>
+  sendTextToDevice?(deviceID: string, kind: InboxItem['kind'], body: string): Promise<void>
+  findDevice?(deviceID: string): Promise<void>
+  stopFinding?(): Promise<void>
+  getInbox?(): Promise<InboxItem[]>
+  /** Removes one text, or all of them when the id is empty. */
+  clearInbox?(id: string): Promise<InboxItem[]>
+  pairFromPayload?(payload: string): Promise<PairResult>
+  setPeerAddress?(deviceID: string, address: string): Promise<void>
+  getStartedTransfers?(): Promise<StartedTransfer[]>
+  getTransferStats?(): Promise<TransferStats>
+  resetTransferStats?(): Promise<void>
+  runDiagnostics?(): Promise<DiagnosticCheck[]>
+  countJunk?(paths: string[]): Promise<JunkResult>
+  prepareSmartZip?(paths: string[]): Promise<{ path: string }>
+  stagePastedImage?(base64: string): Promise<string>
+  /** Files and folders copied in Explorer. Call it only for a paste by the user. */
+  pasteFiles?(): Promise<string[]>
+  cancelFinishAction?(): Promise<void>
+  getReceiveDir?(): Promise<string>
+  openReceivedFolder?(transferID: string): Promise<void>
+  subscribeEvent?<K extends keyof DesktopEvents>(name: K, handler: (payload: DesktopEvents[K]) => void): () => void
   getLANDiscovery?(): Promise<LANDiscoverySnapshot>
   setLANDiscoveryEnabled?(enabled: boolean): Promise<void>
+  getDeviceIdentity?(): Promise<DeviceIdentity>
+  setDeviceName?(name: string): Promise<DeviceIdentity>
+  setVisibilityMode?(mode: VisibilityMode): Promise<DeviceIdentity>
+  rotateDeviceIdentity?(): Promise<DeviceIdentity>
+  createPairingChallenge?(): Promise<PairingChallenge>
+  verifyAndPairPeer?(challengeJSON: string): Promise<TrustedPeer>
+  revalidateAndRepairPeer?(challengeJSON: string): Promise<TrustedPeer>
+  listPeers?(): Promise<TrustedPeer[]>
+  setPeerTrust?(deviceID: string, closeFriend: boolean, perms: PeerPermissions): Promise<TrustedPeer>
+  setPeerBlocked?(deviceID: string, blocked: boolean): Promise<TrustedPeer>
+  removePeer?(deviceID: string): Promise<void>
+  exportSettingsBundle?(): Promise<string>
+  importSettingsBundle?(rawJSON: string): Promise<number>
+  getRuntimePolicy?(): Promise<RuntimePolicy>
+  setRuntimePolicy?(policy: RuntimePolicy): Promise<RuntimePolicy>
+  getSendQueue?(): Promise<QueueItem[]>
+  enqueueTextPayload?(kind: 'text' | 'url' | 'contact', title: string, body: string, recipients: QueueRecipient[], priority: number): Promise<QueueItem>
+  updateQueueItem?(id: string, action: 'pause' | 'resume' | 'retry_now' | 'cancel' | 'priority' | 'delete', priority: number): Promise<QueueItem>
+  pruneSendQueue?(): Promise<number>
+  sendTextPayload?(kind: 'text' | 'url' | 'contact', title: string, body: string): Promise<string>
+  checkDangerousFile?(name: string): Promise<DangerCheckResult>
+  validateManualPeer?(address: string): Promise<ManualPeerResult>
   getRelaySettings?(): Promise<RelayConfiguration>
   setRelaySettings?(mode: 'default' | 'private', address: string, password: string): Promise<void>
   setNotificationsEnabled?(enabled: boolean): Promise<boolean>
   /** Keep running in the notification area when the window is closed. Resolves false when unavailable. */
   setRunInTray?(enabled: boolean, openLabel: string, quitLabel: string): Promise<boolean>
   inspectDroppedPaths?(paths: string[]): Promise<DroppedSource[]>
-  subscribeFileDrop?(handler: (paths: string[]) => void): () => void
+  /** x and y are missing for files that Explorer hands over through its menu. */
+  subscribeFileDrop?(handler: (paths: string[], x?: number, y?: number) => void): () => void
   /** Called when Windows Explorer hands over files through the "Send with CrocCoc" menu. */
   subscribeShellSend?(handler: () => void): () => void
   prepareUpdate?(version: string): Promise<UpdatePreparation>

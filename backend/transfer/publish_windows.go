@@ -5,6 +5,7 @@ package transfer
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"runtime"
 	"unicode/utf16"
 	"unsafe"
@@ -13,6 +14,9 @@ import (
 )
 
 var ErrPublishFailed = errors.New("PUBLISH_FAILED: không thể công bố mục nhận an toàn")
+
+// errPublishNameTaken lets the caller try another name. It is an ErrPublishFailed.
+var errPublishNameTaken = fmt.Errorf("%w: name taken", ErrPublishFailed)
 
 // openStagedRoot opens a single file or directory without following any
 // reparse point, anchored to an already verified payload directory handle.
@@ -90,6 +94,9 @@ func renameNativeNoReplace(source, destinationDirectory windows.Handle, newName 
 	err := windows.NtSetInformationFile(source, &iosb, &buf[0],
 		uint32(len(buf)), windows.FileRenameInformation)
 	runtime.KeepAlive(buf)
+	if err == windows.STATUS_OBJECT_NAME_COLLISION {
+		return errPublishNameTaken
+	}
 	if err != nil {
 		return ErrPublishFailed
 	}

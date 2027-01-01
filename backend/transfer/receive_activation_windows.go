@@ -31,10 +31,10 @@ type nativeReceiveOffer struct {
 // or writing anything before user consent. It freezes a canonical copy of the
 // manifest so a caller cannot change paths or byte counts after review.
 func presentNativeReceiveOffer(c *Coordinator, id, destination string, entries []ManifestEntry) (*nativeReceiveOffer, SessionSnapshot, ReceiveOffer, error) {
-	return presentNativeReceiveOfferWithID(c, id, destination, entries, "")
+	return presentNativeReceiveOfferWithID(c, id, destination, entries, "", false)
 }
 
-func presentNativeReceiveOfferWithID(c *Coordinator, id, destination string, entries []ManifestEntry, offerID string, selective ...bool) (*nativeReceiveOffer, SessionSnapshot, ReceiveOffer, error) {
+func presentNativeReceiveOfferWithID(c *Coordinator, id, destination string, entries []ManifestEntry, offerID string, renameTaken bool, selective ...bool) (*nativeReceiveOffer, SessionSnapshot, ReceiveOffer, error) {
 	if c == nil {
 		return nil, SessionSnapshot{}, ReceiveOffer{}, ErrBusy
 	}
@@ -42,7 +42,7 @@ func presentNativeReceiveOfferWithID(c *Coordinator, id, destination string, ent
 	if err != nil {
 		return nil, SessionSnapshot{}, ReceiveOffer{}, err
 	}
-	lease, err := PreflightReceiveDestination(destination, frozen)
+	lease, err := preflightReceiveDestination(destination, frozen, renameTaken)
 	if err != nil {
 		return nil, SessionSnapshot{}, ReceiveOffer{}, err
 	}

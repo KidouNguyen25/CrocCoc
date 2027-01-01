@@ -20,6 +20,7 @@ interface TransferProgressProps {
   connectionCode?: string
   direction: 'send' | 'receive'
   isDesktop?: boolean
+  hideQR?: boolean
   onCopySendCode?: () => Promise<void>
   onCancel: () => void
   onReset: () => void
@@ -30,6 +31,7 @@ export function TransferProgress({
   connectionCode,
   direction,
   isDesktop = false,
+  hideQR = false,
   onCopySendCode,
   onCancel,
   onReset,
@@ -114,7 +116,7 @@ export function TransferProgress({
           <button
             type="button"
             className="button danger"
-            onClick={onCancel}
+            onClick={() => onCancel()}
             disabled={state === 'FINALIZING' || state === 'CANCELLING'}
             title={state === 'FINALIZING' ? tr('Đã qua mốc hủy phiên') : tr('Hủy phiên truyền tệp này')}
           >
@@ -172,7 +174,7 @@ export function TransferProgress({
       )}
 
       {/* Copy Code banner for Sender if waiting */}
-      {direction === 'send' && codeToShow && (state === 'WAITING_FOR_PEER' || state === 'PREPARING') && (
+      {!hideQR && direction === 'send' && codeToShow && (state === 'WAITING_FOR_PEER' || state === 'PREPARING') && (
         <div style={{ marginTop: '8px' }}>
           {copyError && (
             <div className="error-alert" role="alert" style={{ marginTop: '8px', marginBottom: '8px' }}>

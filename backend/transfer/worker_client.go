@@ -85,6 +85,10 @@ type WorkerClient struct {
 	path string
 	// Only test fixtures supply extra environment variables; production leaves this empty.
 	testEnv []string
+	// uploadLimit is read when a send starts; nil or 0 means no limit.
+	uploadLimit func() int64
+	// onWaiting runs when a send worker has prepared its files and joins the relay.
+	onWaiting func()
 }
 
 func NewWorkerClient(path string) *WorkerClient {
@@ -427,6 +431,10 @@ func (w *WorkerClient) send(
 	}
 	defer cancel()
 	defer func() { _ = stdin.Close(); _ = stdout.Close(); job.Close() }()
+	if w.uploadLimit != nil {
+		// A send without the limit is better than no send.
+		_ = job.limitUpload(w.uploadLimit())
+	}
 	if _, err := stdin.Write(append(request, '\n')); err != nil {
 		if cleanupErr := stopWorker(cmd, job, cancel); cleanupErr != nil {
 			return cleanupErr
@@ -455,6 +463,9 @@ func (w *WorkerClient) send(
 			return ErrWorkerProtocol
 		}
 		return workerStatusError(ready.Status)
+	}
+	if w.onWaiting != nil {
+		w.onWaiting()
 	}
 	result, err := readWorkerCompletion(ctx, cmd, job, cancel, stdin, reader, PeerWaitTimeout, ErrPeerTimeout,
 		PayloadIdleTimeout, onTransferStarted, onProgress, onResume, nil, code, relayPassword)

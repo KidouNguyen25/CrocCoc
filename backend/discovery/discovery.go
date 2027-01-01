@@ -9,7 +9,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"net"
+	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,15 +38,50 @@ var (
 type Peer struct {
 	Label string `json:"label"`
 }
+// Sighting is a visible instance with its source address. It stays in the
+// backend, which uses it to reach paired devices.
+type Sighting struct {
+	ID string
+	IP string
+}
+
 type Snapshot struct {
-	Enabled bool `json:"enabled"`
+	Enabled    bool   `json:"enabled"`
+	Visibility string `json:"visibility"`
 	LocalLabel string `json:"localLabel,omitempty"`
-	Peers []Peer `json:"peers"`
+	Peers      []Peer `json:"peers"`
+}
+
+// ValidateManualPeer parses a direct LAN/hotspot host:port entry without DNS lookups.
+func ValidateManualPeer(raw string) (string, int, error) {
+	addr := strings.TrimSpace(raw)
+	if len(addr) == 0 || len(addr) > 255 || strings.ContainsAny(addr, "\x00\r\n") {
+		return "", 0, ErrUnavailable
+	}
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil || host == "" || portStr == "" {
+		return "", 0, ErrUnavailable
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return "", 0, ErrUnavailable
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
+			return "", 0, ErrUnavailable
+		}
+		return ip.String(), port, nil
+	}
+	if strings.ContainsAny(addr, "[]") || len(host) > 253 {
+		return "", 0, ErrUnavailable
+	}
+	return host, port, nil
 }
 
 type record struct {
 	id string
 	ttl uint32
+	ip string
 }
 
 func validID(id string) bool {
@@ -167,59 +204,103 @@ type run struct {
 	id string
 	sockets []*socket
 	peers map[string]time.Time
+	addresses map[string]string
 	wg sync.WaitGroup
 }
 
 type Service struct {
 	// Serializes lifecycle changes while network goroutines use mu only.
-	lifecycle sync.Mutex
-	mu sync.Mutex
-	active *run
+	lifecycle  sync.Mutex
+	mu         sync.Mutex
+	visibility string
+	presence   func(time.Time) string
+	active     *run
+}
+
+// SetPresence replaces the random instance ID with one that paired devices can
+// recognise. It is asked before every announcement, so the ID can rotate.
+func (s *Service) SetPresence(presence func(time.Time) string) {
+	s.mu.Lock()
+	s.presence = presence
+	s.mu.Unlock()
+}
+
+func (s *Service) announcement(r *run) []byte {
+	s.mu.Lock()
+	presence := s.presence
+	s.mu.Unlock()
+	id := ""
+	if presence != nil {
+		id = presence(time.Now())
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if validID(id) {
+		r.id = id
+	}
+	raw, _ := advertisement(r.id)
+	return raw
+}
+
+// SetVisibility stores the desired visibility ("everyone", "trusted", "hidden").
+// Switching to "hidden" stops multicast discovery announcements immediately.
+func (s *Service) SetVisibility(mode string) {
+	if mode != "everyone" && mode != "trusted" && mode != "hidden" {
+		return
+	}
+	s.mu.Lock()
+	s.visibility = mode
+	s.mu.Unlock()
+	if mode == "hidden" {
+		s.Disable()
+	}
 }
 
 func (s *Service) Enable() error {
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
 	s.mu.Lock()
+	if s.visibility == "hidden" {
+		s.mu.Unlock()
+		return ErrUnavailable
+	}
 	if s.active!=nil { s.mu.Unlock();return nil }
 	s.mu.Unlock()
 	var entropy [8]byte
 	if _,err:=rand.Read(entropy[:]);err!=nil {return ErrUnavailable}
 	id:=hex.EncodeToString(entropy[:])
-	raw,err:=advertisement(id)
-	if err!=nil {return ErrUnavailable}
 	sockets:=openSockets()
 	if len(sockets)==0 {return ErrUnavailable}
 	ctx,cancel:=context.WithCancel(context.Background())
-	r:=&run{ctx:ctx,cancel:cancel,id:id,sockets:sockets,peers:make(map[string]time.Time)}
+	r:=&run{ctx:ctx,cancel:cancel,id:id,sockets:sockets,peers:make(map[string]time.Time),addresses:make(map[string]string)}
 	s.mu.Lock()
 	s.active=r
 	s.mu.Unlock()
 	for _,sock:=range sockets {
 		r.wg.Add(2)
-		go s.receive(r,sock,raw)
-		go s.advertise(r,sock,raw)
+		go s.receive(r,sock)
+		go s.advertise(r,sock)
 	}
 	return nil
 }
 
-func (s *Service) advertise(r *run,sock *socket,raw []byte) {
+func (s *Service) advertise(r *run,sock *socket) {
 	defer r.wg.Done()
 	if r.ctx.Err()!=nil {return}
 	_ = sock.conn.SetWriteDeadline(time.Now().Add(500*time.Millisecond))
 	_,_ = sock.conn.WriteToUDP(query(),group)
-	sock.announce(raw)
+	sock.announce(s.announcement(r))
 	ticker:=time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-r.ctx.Done(): return
-		case <-ticker.C: sock.announce(raw)
+		case <-ticker.C: sock.announce(s.announcement(r))
 		}
 	}
 }
 
-func (s *Service) receive(r *run,sock *socket,raw []byte) {
+func (s *Service) receive(r *run,sock *socket) {
 	defer r.wg.Done()
 	buf:=make([]byte,maxPacket+1)
 	for {
@@ -228,7 +309,8 @@ func (s *Service) receive(r *run,sock *socket,raw []byte) {
 		if r.ctx.Err()!=nil { return }
 		if from==nil || from.Port!=5353 || !sock.localSource(from.IP) {continue}
 		ask,records:=parsePacket(buf[:n])
-		if ask {sock.announce(raw)}
+		if ask {sock.announce(s.announcement(r))}
+		for i:=range records {records[i].ip=from.IP.String()}
 		if len(records)>0 {s.merge(r,records,time.Now())}
 	}
 }
@@ -249,6 +331,10 @@ func (s *Service) merge(r *run,records []record,now time.Time) {
 		if entry.ttl==0 {delete(r.peers,entry.id);continue}
 		if _,exists:=r.peers[entry.id];!exists && len(r.peers)>=maxPeers {continue}
 		r.peers[entry.id]=now.Add(time.Duration(min(entry.ttl,uint32(advertisedTTL)))*time.Second)
+		if entry.ip!="" {r.addresses[entry.id]=entry.ip}
+	}
+	for id:=range r.addresses {
+		if _,visible:=r.peers[id];!visible {delete(r.addresses,id)}
 	}
 }
 
@@ -257,7 +343,11 @@ func label(id string) string { return "CrocCoc-"+strings.ToUpper(id[:8])+"-"+str
 func (s *Service) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	result:=Snapshot{Peers:[]Peer{}}
+	vis := s.visibility
+	if vis == "" {
+		vis = "everyone"
+	}
+	result:=Snapshot{Visibility:vis,Peers:[]Peer{}}
 	r:=s.active
 	if r==nil {return result}
 	prune(r.peers,time.Now())
@@ -265,6 +355,20 @@ func (s *Service) Snapshot() Snapshot {
 	result.LocalLabel=label(r.id)
 	for id:=range r.peers {result.Peers=append(result.Peers,Peer{Label:label(id)})}
 	sort.Slice(result.Peers,func(i,j int)bool{return result.Peers[i].Label<result.Peers[j].Label})
+	return result
+}
+
+// Sightings lists the visible instances with their addresses.
+func (s *Service) Sightings() []Sighting {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r:=s.active
+	if r==nil {return nil}
+	prune(r.peers,time.Now())
+	var result []Sighting
+	for id:=range r.peers {
+		if ip:=r.addresses[id];ip!="" {result=append(result,Sighting{ID:id,IP:ip})}
+	}
 	return result
 }
 

@@ -9,3 +9,9 @@ export function normalizeReceiveCode(input: string): string {
   const candidate = value.slice(SHARE_PREFIX.length).trim()
   return CROCCOC_CODE.test(candidate) ? candidate : ''
 }
+
+/** The connection code in clipboard text, or an empty string when the text is something else. */
+export function findConnectionCode(text: string): string {
+  const code = normalizeReceiveCode(text)
+  return CROCCOC_CODE.test(code) ? code : ''
+}

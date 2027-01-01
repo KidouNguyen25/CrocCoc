@@ -88,20 +88,20 @@ export function calculateETA(
   bytesTotal?: number | string,
   bytesPerSecond?: number,
 ): string {
-  const transferred = typeof bytesTransferred === 'string' ? Number(bytesTransferred) : bytesTransferred
-  const total = typeof bytesTotal === 'string' ? Number(bytesTotal) : bytesTotal
+  const transferred = parseWireBytes(bytesTransferred)
+  const total = parseWireBytes(bytesTotal)
   if (
     transferred === undefined ||
     total === undefined ||
-    isNaN(transferred) ||
-    isNaN(total) ||
     bytesPerSecond === undefined ||
+    !Number.isFinite(bytesPerSecond) ||
     bytesPerSecond <= 0 ||
     transferred >= total
   ) {
     return ''
   }
-  const remainingBytes = total - transferred
+  // Subtract before converting to Number so adjacent int64 values stay distinct.
+  const remainingBytes = Number(total - transferred)
   const seconds = remainingBytes / bytesPerSecond
   return formatDuration(seconds)
 }

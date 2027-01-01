@@ -30,13 +30,13 @@ func copyExactPayload(ctx context.Context, dst io.Writer, src io.Reader, length 
 		if remaining < int64(next) {
 			next = int(remaining)
 		}
-		n, err := src.Read(buf[:next])
+		n, err := readPayloadChunk(ctx, src, buf[:next])
 		if n < 0 || n > next || ctx.Err() != nil {
 			return ErrPayloadMismatch
 		}
 		if n > 0 {
 			written, writeErr := dst.Write(buf[:n])
-			if writeErr != nil || written != n {
+			if writeErr != nil || written != n || ctx.Err() != nil {
 				return ErrPayloadMismatch
 			}
 			remaining -= int64(n)
@@ -44,15 +44,39 @@ func copyExactPayload(ctx context.Context, dst io.Writer, src io.Reader, length 
 		if err != nil && err != io.EOF {
 			return ErrPayloadMismatch
 		}
-		if (err == io.EOF && remaining != 0) || (n == 0 && err == nil) {
+		if err == io.EOF {
+			if remaining != 0 || ctx.Err() != nil {
+				return ErrPayloadMismatch
+			}
+			return nil
+		}
+		if n == 0 {
 			return ErrPayloadMismatch
 		}
 	}
+	return requirePayloadEOF(ctx, src)
+}
+
+// Bound consecutive empty reads without rejecting a temporarily empty Reader.
+func readPayloadChunk(ctx context.Context, src io.Reader, buf []byte) (int, error) {
+	for i := 0; i < 100; i++ {
+		if ctx.Err() != nil {
+			return 0, ErrPayloadMismatch
+		}
+		n, err := src.Read(buf)
+		if n != 0 || err != nil {
+			return n, err
+		}
+	}
+	return 0, io.ErrNoProgress
+}
+
+func requirePayloadEOF(ctx context.Context, src io.Reader) error {
 	if ctx.Err() != nil {
 		return ErrPayloadMismatch
 	}
 	var extra [1]byte
-	n, err := src.Read(extra[:])
+	n, err := readPayloadChunk(ctx, src, extra[:])
 	if ctx.Err() != nil || n != 0 || err != io.EOF {
 		return ErrPayloadMismatch
 	}

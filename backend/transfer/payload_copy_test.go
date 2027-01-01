@@ -70,6 +70,59 @@ func TestCopyExactPayloadFailsClosedOnMalformedReader(t *testing.T) {
 	}
 }
 
+type finalEOFReader struct{ read bool }
+
+func (r *finalEOFReader) Read(p []byte) (int, error) {
+	if r.read {
+		return 0, errors.New("read after terminal EOF")
+	}
+	r.read = true
+	return copy(p, "abc"), io.EOF
+}
+
+func TestCopyExactPayloadAcceptsDataWithTerminalEOF(t *testing.T) {
+	var out bytes.Buffer
+	if err := copyExactPayload(context.Background(), &out, &finalEOFReader{}, 3); err != nil || out.String() != "abc" {
+		t.Fatalf("terminal EOF with data: output=%q err=%v", out.String(), err)
+	}
+}
+
+type intermittentReader struct {
+	src   *bytes.Reader
+	empty bool
+}
+
+func (r *intermittentReader) Read(p []byte) (int, error) {
+	r.empty = !r.empty
+	if r.empty {
+		return 0, nil
+	}
+	return r.src.Read(p)
+}
+
+func TestCopyExactPayloadToleratesTemporaryEmptyReads(t *testing.T) {
+	var out bytes.Buffer
+	r := &intermittentReader{src: bytes.NewReader([]byte("abc"))}
+	if err := copyExactPayload(context.Background(), &out, r, 3); err != nil || out.String() != "abc" {
+		t.Fatalf("temporary empty read: output=%q err=%v", out.String(), err)
+	}
+}
+
+type cancelOnWrite struct{ cancel context.CancelFunc }
+
+func (w cancelOnWrite) Write(p []byte) (int, error) {
+	w.cancel()
+	return len(p), nil
+}
+
+func TestCopyExactPayloadRejectsCancellationDuringFinalWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := copyExactPayload(ctx, cancelOnWrite{cancel}, &finalEOFReader{}, 3); !errors.Is(err, ErrPayloadMismatch) {
+		t.Fatalf("cancelled final write accepted: %v", err)
+	}
+}
+
 type emptyWithoutEOF struct{}
 
 func (emptyWithoutEOF) Read([]byte) (int, error) { return 0, nil }

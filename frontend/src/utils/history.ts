@@ -31,6 +31,10 @@ function isStoredSession(value: unknown): value is StoredSession {
     typeof item.status === 'string' && STATES.has(item.status)
 }
 
+function metadataOnly({ id, direction, label, at, status }: StoredSession): StoredSession {
+  return { id, direction, label, at, status }
+}
+
 /** Read saved history. Corrupt, tampered or unavailable storage gives an empty list. */
 export function loadHistory(storage: StorageLike): StoredSession[] {
   try {
@@ -38,7 +42,7 @@ export function loadHistory(storage: StorageLike): StoredSession[] {
     if (!raw || raw.length > 64 * 1024) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed.filter(isStoredSession).slice(0, HISTORY_LIMIT)
+    return parsed.filter(isStoredSession).slice(0, HISTORY_LIMIT).map(metadataOnly)
   } catch {
     return []
   }
@@ -46,7 +50,7 @@ export function loadHistory(storage: StorageLike): StoredSession[] {
 
 export function saveHistory(storage: StorageLike, items: StoredSession[]): void {
   try {
-    const safe = items.filter(isStoredSession).slice(0, HISTORY_LIMIT)
+    const safe = items.filter(isStoredSession).slice(0, HISTORY_LIMIT).map(metadataOnly)
     if (safe.length === 0) storage.removeItem(HISTORY_KEY)
     else storage.setItem(HISTORY_KEY, JSON.stringify(safe))
   } catch {

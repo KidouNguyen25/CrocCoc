@@ -21,8 +21,11 @@ type DestinationLease struct {
 	handles []windows.Handle
 	id      DirectoryIdentity
 	path    string
-	once    sync.Once
-	closed  atomic.Bool
+	// renameTaken publishes "name (1)" when "name" already exists. An existing
+	// item is never replaced either way.
+	renameTaken bool
+	once        sync.Once
+	closed      atomic.Bool
 }
 
 // Identity returns the identity captured from the destination directory handle.

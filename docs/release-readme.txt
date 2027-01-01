@@ -63,8 +63,21 @@ và luôn xác minh mã băm SHA-256 trước khi chạy.
     biến này khỏi môi trường tiến trình chính, và truyền cho tiến trình con
     bin\croccoc-engine.exe qua pipe stdin riêng, không đưa vào argv hay env.
 
-4. Kiểm tra toàn vẹn gói & Lưu ý bản Pre-release 0.2.1-rc.1
-----------------------------------------------------
+4. Thiết bị đã ghép đôi & Mạng nội bộ (từ 0.4.0)
+------------------------------------------------
+- Hai thiết bị ghép đôi một lần bằng mã QR hoặc mã dán. Sau đó gửi tệp, thư mục
+  và văn bản không cần mã kết nối.
+- CrocCoc chỉ mở cổng TCP trong mạng nội bộ sau khi bạn bắt đầu ghép đôi:
+  + TCP 47920       : kênh mã hóa giữa các thiết bị đã ghép đôi.
+  + TCP 47921–47925 : relay nội bộ để truyền thẳng, không qua Internet.
+- Dò tìm thiết bị dùng mDNS (UDP 5353), có thể tắt trong Cài đặt.
+- Windows Firewall có thể hỏi quyền ở lần đầu. Chỉ nên cho phép trên mạng Riêng tư
+  (Private). Nếu từ chối, bạn vẫn gửi và nhận được bằng mã kết nối.
+- Khi không có đường nội bộ, phiên dùng relay ở mục 3. Có thể tắt trong Cài đặt >
+  Mạng và tốc độ.
+
+5. Kiểm tra toàn vẹn gói
+------------------------
 - Kiểm tra mã băm SHA-256 của các tệp bằng PowerShell và đối chiếu với SHA256SUMS.txt:
 
     Get-FileHash .\CrocCoc.exe, .\bin\croccoc-engine.exe -Algorithm SHA256

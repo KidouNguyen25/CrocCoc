@@ -1,10 +1,63 @@
 import { TRANSFER_UPDATE } from '../transfer.ts'
-import type { CrocInfo, PathSelectionKind, ResumeSessionSummary, ShareChannel, TransferClient, TransferUpdate } from '../transfer.ts'
+import type { CrocInfo, DesktopEvents, PathSelectionKind, ResumeSessionSummary, ShareChannel, TransferClient, TransferUpdate } from '../transfer.ts'
+
+// Bindings that keep the name and arguments of the client method.
+const DIRECT_BINDINGS = {
+  listDevices: 'ListDevices',
+  sendToDevices: 'SendToDevices',
+  sendTextToDevice: 'SendTextToDevice',
+  findDevice: 'FindDevice',
+  stopFinding: 'StopFinding',
+  getInbox: 'GetInbox',
+  clearInbox: 'ClearInbox',
+  pairFromPayload: 'PairFromPayload',
+  setPeerAddress: 'SetPeerAddress',
+  getStartedTransfers: 'GetStartedTransfers',
+  getTransferStats: 'GetTransferStats',
+  resetTransferStats: 'ResetTransferStats',
+  runDiagnostics: 'RunDiagnostics',
+  countJunk: 'CountJunk',
+  prepareSmartZip: 'PrepareSmartZip',
+  stagePastedImage: 'StagePastedImage',
+  pasteFiles: 'PasteFiles',
+  cancelFinishAction: 'CancelFinishAction',
+  getReceiveDir: 'GetReceiveDir',
+  openReceivedFolder: 'OpenReceivedFolder',
+} as const
+
+function directBindings(binding: object): Partial<TransferClient> {
+  const source = binding as Record<string, ((...args: unknown[]) => Promise<unknown>) | undefined>
+  return Object.fromEntries(Object.entries(DIRECT_BINDINGS)
+    .filter(([, name]) => typeof source[name] === 'function')
+    .map(([method, name]) => [method, (...args: unknown[]) => source[name]!(...args)])) as Partial<TransferClient>
+}
 
 interface WailsApp {
   GetCrocInfo(): Promise<CrocInfo>
   GetLANDiscovery?(): Promise<import('../transfer.ts').LANDiscoverySnapshot>
   SetLANDiscoveryEnabled?(enabled: boolean): Promise<void>
+  GetDeviceIdentity?(): Promise<import('../transfer.ts').DeviceIdentity>
+  SetDeviceName?(name: string): Promise<import('../transfer.ts').DeviceIdentity>
+  SetVisibilityMode?(mode: import('../transfer.ts').VisibilityMode): Promise<import('../transfer.ts').DeviceIdentity>
+  RotateDeviceIdentity?(): Promise<import('../transfer.ts').DeviceIdentity>
+  CreatePairingChallenge?(): Promise<import('../transfer.ts').PairingChallenge>
+  VerifyAndPairPeer?(challengeJSON: string): Promise<import('../transfer.ts').TrustedPeer>
+  RevalidateAndRepairPeer?(challengeJSON: string): Promise<import('../transfer.ts').TrustedPeer>
+  ListPeers?(): Promise<import('../transfer.ts').TrustedPeer[]>
+  SetPeerTrust?(deviceID: string, closeFriend: boolean, perms: import('../transfer.ts').PeerPermissions): Promise<import('../transfer.ts').TrustedPeer>
+  SetPeerBlocked?(deviceID: string, blocked: boolean): Promise<import('../transfer.ts').TrustedPeer>
+  RemovePeer?(deviceID: string): Promise<void>
+  ExportSettingsBundle?(): Promise<string>
+  ImportSettingsBundle?(rawJSON: string): Promise<number>
+  GetRuntimePolicy?(): Promise<import('../transfer.ts').RuntimePolicy>
+  SetRuntimePolicy?(policy: import('../transfer.ts').RuntimePolicy): Promise<import('../transfer.ts').RuntimePolicy>
+  GetSendQueue?(): Promise<import('../transfer.ts').QueueItem[]>
+  EnqueueTextPayload?(kind: 'text' | 'url' | 'contact', title: string, body: string, recipients: import('../transfer.ts').QueueRecipient[], priority: number): Promise<import('../transfer.ts').QueueItem>
+  UpdateQueueItem?(id: string, action: 'pause' | 'resume' | 'retry_now' | 'cancel' | 'priority' | 'delete', priority: number): Promise<import('../transfer.ts').QueueItem>
+  PruneSendQueue?(): Promise<number>
+  SendTextPayload?(kind: 'text' | 'url' | 'contact', title: string, body: string): Promise<string>
+  CheckDangerousFile?(name: string): Promise<import('../transfer.ts').DangerCheckResult>
+  ValidateManualPeer?(address: string): Promise<import('../transfer.ts').ManualPeerResult>
   GetRelaySettings?(): Promise<import('../transfer.ts').RelayConfiguration>
   SetRelaySettings?(mode: 'default' | 'private', address: string, password: string): Promise<void>
   SetNotificationsEnabled?(enabled: boolean): Promise<boolean>
@@ -59,8 +112,33 @@ export function getDesktopClient(host: WailsHost = window as Window & WailsHost)
   if (!binding || !eventsOn) return undefined
 
   return {
+    ...directBindings(binding),
+    subscribeEvent: <K extends keyof DesktopEvents>(name: K, handler: (payload: DesktopEvents[K]) => void) =>
+      eventsOn.call(runtime, name, handler as unknown as (update: TransferUpdate) => void),
     getLANDiscovery: binding.GetLANDiscovery ? () => binding.GetLANDiscovery!() : undefined,
     setLANDiscoveryEnabled: binding.SetLANDiscoveryEnabled ? enabled => binding.SetLANDiscoveryEnabled!(enabled) : undefined,
+    getDeviceIdentity: binding.GetDeviceIdentity ? () => binding.GetDeviceIdentity!() : undefined,
+    setDeviceName: binding.SetDeviceName ? name => binding.SetDeviceName!(name) : undefined,
+    setVisibilityMode: binding.SetVisibilityMode ? mode => binding.SetVisibilityMode!(mode) : undefined,
+    rotateDeviceIdentity: binding.RotateDeviceIdentity ? () => binding.RotateDeviceIdentity!() : undefined,
+    createPairingChallenge: binding.CreatePairingChallenge ? () => binding.CreatePairingChallenge!() : undefined,
+    verifyAndPairPeer: binding.VerifyAndPairPeer ? ch => binding.VerifyAndPairPeer!(ch) : undefined,
+    revalidateAndRepairPeer: binding.RevalidateAndRepairPeer ? ch => binding.RevalidateAndRepairPeer!(ch) : undefined,
+    listPeers: binding.ListPeers ? () => binding.ListPeers!() : undefined,
+    setPeerTrust: binding.SetPeerTrust ? (id, cf, perms) => binding.SetPeerTrust!(id, cf, perms) : undefined,
+    setPeerBlocked: binding.SetPeerBlocked ? (id, blocked) => binding.SetPeerBlocked!(id, blocked) : undefined,
+    removePeer: binding.RemovePeer ? id => binding.RemovePeer!(id) : undefined,
+    exportSettingsBundle: binding.ExportSettingsBundle ? () => binding.ExportSettingsBundle!() : undefined,
+    importSettingsBundle: binding.ImportSettingsBundle ? raw => binding.ImportSettingsBundle!(raw) : undefined,
+    getRuntimePolicy: binding.GetRuntimePolicy ? () => binding.GetRuntimePolicy!() : undefined,
+    setRuntimePolicy: binding.SetRuntimePolicy ? p => binding.SetRuntimePolicy!(p) : undefined,
+    getSendQueue: binding.GetSendQueue ? () => binding.GetSendQueue!() : undefined,
+    enqueueTextPayload: binding.EnqueueTextPayload ? (kind, title, body, rec, prio) => binding.EnqueueTextPayload!(kind, title, body, rec, prio) : undefined,
+    updateQueueItem: binding.UpdateQueueItem ? (id, action, prio) => binding.UpdateQueueItem!(id, action, prio) : undefined,
+    pruneSendQueue: binding.PruneSendQueue ? () => binding.PruneSendQueue!() : undefined,
+    sendTextPayload: binding.SendTextPayload ? (kind, title, body) => binding.SendTextPayload!(kind, title, body) : undefined,
+    checkDangerousFile: binding.CheckDangerousFile ? name => binding.CheckDangerousFile!(name) : undefined,
+    validateManualPeer: binding.ValidateManualPeer ? addr => binding.ValidateManualPeer!(addr) : undefined,
     getRelaySettings: binding.GetRelaySettings ? async () => {
       const settings = await binding.GetRelaySettings!()
       return { mode: settings.mode, address: settings.address, locked: Boolean(settings.locked) }
@@ -73,8 +151,8 @@ export function getDesktopClient(host: WailsHost = window as Window & WailsHost)
       let active = true
       const validPaths = (paths: unknown): paths is string[] =>
         Array.isArray(paths) && paths.length > 0 && paths.every(p => typeof p === 'string')
-      runtime.OnFileDrop!((_x, _y, paths) => {
-        if (active && validPaths(paths)) handler(paths)
+      runtime.OnFileDrop!((x, y, paths) => {
+        if (active && validPaths(paths)) handler(paths, x, y)
       }, true)
       // Paths from the Explorer context menu use the same preview and checks as a drop.
       const takePending = () => {

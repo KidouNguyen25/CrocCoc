@@ -35,7 +35,9 @@ func main() {
 	_, envAddress := os.LookupEnv("CROCCOC_RELAY_ADDRESS")
 	_, envPassword := os.LookupEnv("CROCCOC_RELAY_PASSWORD")
 	app.relayEnvLocked = envAddress || envPassword
-	app.transfers = transfer.NewEngineService(engineServiceConfig(app.emitTransferUpdate))
+	config := engineServiceConfig(app.emitTransferUpdate)
+	config.Policy = app.currentPolicy
+	app.transfers = transfer.NewEngineService(config)
 	app.queueShellSend(parseShellSendArgs(os.Args[1:]))
 	if err := wails.Run(&options.App{
 		Title:       "CrocCoc",
@@ -56,6 +58,9 @@ func main() {
 		},
 		OnStartup: func(ctx context.Context) {
 			app.setRuntimeContext(ctx)
+			if app.initProduct() == nil {
+				app.startBackground()
+			}
 		},
 		OnDomReady: func(context.Context) {
 			acknowledgeUpdateHealth(app)

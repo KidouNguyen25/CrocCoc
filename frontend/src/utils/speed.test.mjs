@@ -32,10 +32,25 @@ test('stalled transfer reports no speed instead of zero or negative', () => {
   assert.equal(estimateSpeed(samples), undefined)
 })
 
+test('burst sampling stays bounded without losing the rate window', () => {
+  let samples = []
+  for (let i = 0; i <= 2000; i++) samples = pushSpeedSample(samples, i, i * 2)
+  assert.ok(samples.length <= 256)
+  assert.equal(estimateSpeed(samples), 2000)
+})
+
+test('invalid samples cannot poison the rate', () => {
+  const samples = pushSpeedSample([], 0, 0)
+  for (const [t, bytes] of [[NaN, 1], [Infinity, 1], [-1, 1], [1000, Infinity], [1000, -1], [1000, 0.5]]) {
+    assert.deepEqual(pushSpeedSample(samples, t, bytes), samples)
+  }
+  assert.equal(estimateSpeed([{ t: 0, bytes: 0 }, { t: 1000, bytes: Infinity }]), undefined)
+})
+
 test('toSafeBytes rejects hostile or malformed values', () => {
   assert.equal(toSafeBytes('123'), 123)
   assert.equal(toSafeBytes(45), 45)
-  for (const bad of [undefined, null, '-1', 'abc', NaN, 1.5, '9007199254740993', {}]) {
+  for (const bad of [undefined, null, '-1', 'abc', NaN, 1.5, '9007199254740993', {}, '', ' ', '0x10', '1e3', '1.0', '+1']) {
     assert.equal(toSafeBytes(bad), undefined)
   }
 })

@@ -24,9 +24,11 @@ export function FileList({ items, onRemove, disabled = false }: FileListProps) {
       {items.map((item) => (
         <li key={item.id}>
           <span className="file-label">
-            <svg className="icon" aria-hidden="true">
-              <use href="#i-file" />
-            </svg>
+            <span className="file-icon-box" data-kind={item.isDirectory ? 'dir' : 'file'} aria-hidden="true">
+              <svg className="icon" aria-hidden="true">
+                <use href={item.isDirectory ? '#i-folder' : '#i-file'} />
+              </svg>
+            </span>
             <span title={item.path || item.name}>{item.name}</span>
           </span>
           <span className="file-meta">

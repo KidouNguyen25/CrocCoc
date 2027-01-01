@@ -12,7 +12,11 @@ import "os"
 // The native vacancy lookup includes aliases that resolve through NTFS. It
 // observes the destination without creating entries and cannot reserve a name
 // or capacity. Staging rechecks before receive, and publish uses no-replace.
-func PreflightReceiveDestination(destination string, entries []ManifestEntry) (_ *DestinationLease, err error) {
+func PreflightReceiveDestination(destination string, entries []ManifestEntry) (*DestinationLease, error) {
+	return preflightReceiveDestination(destination, entries, false)
+}
+
+func preflightReceiveDestination(destination string, entries []ManifestEntry, renameTaken bool) (_ *DestinationLease, err error) {
 	total, err := ValidateManifest(entries)
 	if err != nil {
 		return nil, err
@@ -32,6 +36,10 @@ func PreflightReceiveDestination(destination string, entries []ManifestEntry) (_
 
 	if err := lease.CheckCapacity(total); err != nil {
 		return nil, err
+	}
+	if renameTaken {
+		lease.renameTaken = true
+		return lease, lease.VerifyCurrentPath()
 	}
 	listing, err := os.ReadDir(destination)
 	if err != nil {

@@ -38,6 +38,14 @@ test('tampered entries are dropped, including extra private fields', () => {
   assert.deepEqual(loadHistory(storage), [good])
 })
 
+test('private fields are stripped on both load and save', () => {
+  const privateEntry = { ...good, path: 'private.txt', code: 'secret' }
+  const storage = memoryStorage({ [HISTORY_KEY]: JSON.stringify([privateEntry]) })
+  assert.deepEqual(loadHistory(storage), [good])
+  saveHistory(storage, [privateEntry])
+  assert.deepEqual(JSON.parse(storage.getItem(HISTORY_KEY)), [good])
+})
+
 test('corrupt, oversized or non-array data gives an empty list', () => {
   assert.deepEqual(loadHistory(memoryStorage({ [HISTORY_KEY]: '{not json' })), [])
   assert.deepEqual(loadHistory(memoryStorage({ [HISTORY_KEY]: '{"a":1}' })), [])

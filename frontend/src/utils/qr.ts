@@ -1,7 +1,8 @@
 import qrcode from 'qrcode-generator'
 
 export const QR_QUIET_ZONE = 4
-const MAX_QR_TEXT = 256
+// Pairing texts hold a key and a signature. Denser codes are hard to scan.
+const MAX_QR_TEXT = 900
 
 /** Build a QR matrix for a short text. Returns undefined when the text is empty or too long. */
 export function qrMatrix(text: string): boolean[][] | undefined {
