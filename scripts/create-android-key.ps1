@@ -17,7 +17,7 @@ function Read-Password([string]$Prompt) {
     [Net.NetworkCredential]::new("", (Read-Host $Prompt -AsSecureString)).Password
 }
 $password = Read-Password "New password for the key (at least 12 characters)"
-if ($password.Length -lt 12) { throw "The password is too short." }
+if ($password -cnotmatch '^[\x21-\x7e]{12,}$') { throw "Use at least 12 letters, digits or signs, without spaces and accents." }
 if ($password -cne (Read-Password "Repeat the password")) { throw "The passwords differ." }
 
 New-Item -ItemType Directory -Force -Path (Split-Path $keyStore) | Out-Null
@@ -35,13 +35,14 @@ $secrets = @{
     ANDROID_KEYSTORE_PASSWORD = $password
 }
 foreach ($name in $secrets.Keys) {
-    # Written without a line end, because it would become part of the secret.
+    # Written as bytes: a line end or a byte order mark would become part of the secret.
+    $bytes = [Text.Encoding]::ASCII.GetBytes($secrets[$name])
     $start = [Diagnostics.ProcessStartInfo]::new("gh", "secret set $name --env release-signing --repo $Repository")
     $start.UseShellExecute = $false
     $start.RedirectStandardInput = $true
     $process = [Diagnostics.Process]::Start($start)
-    $process.StandardInput.Write($secrets[$name])
-    $process.StandardInput.Close()
+    $process.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+    $process.StandardInput.BaseStream.Close()
     $process.WaitForExit()
     if ($process.ExitCode -ne 0) { throw "Could not store $name on GitHub. The key file is kept: $keyStore" }
 }
