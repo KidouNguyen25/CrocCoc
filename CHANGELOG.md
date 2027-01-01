@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1 — Windows x64 (2027-01-01)
+
+- Sửa lỗi điện thoại không ghép đôi được bằng mã QR khi tên máy tính có dấu, ví dụ "Máy bàn".
+
+## 0.4.0 — Android (2027-01-01)
+
+- Bản Android đầu tiên, tải APK từ GitHub Release `android-v0.4.0`. Cần Android 10 trở lên.
+- Điện thoại mới dùng tên mẫu máy làm tên thiết bị.
+- Đã thử trên máy ảo Android 16, chưa nghiệm thu trên điện thoại thật.
+
 ## 0.4.0 — Windows x64 (2027-01-01)
 
 ### Product
