@@ -293,9 +293,11 @@ func TestPairedDevicesSendTextFindAndTransfer(t *testing.T) {
 	waitFor(t, "declined item leaves the queue", 5*time.Second, func() bool {
 		return queueState(t, pc, item.ID) == transfer.QueueStateCancelled
 	})
-	if _, err := os.Stat(sent.paths[0]); !os.IsNotExist(err) {
-		t.Fatalf("staged archive left behind: %v", err)
-	}
+	// The archive is removed just after the item changes.
+	waitFor(t, "staged archive removed", 5*time.Second, func() bool {
+		_, err := os.Stat(sent.paths[0])
+		return os.IsNotExist(err)
+	})
 }
 
 func TestQueueWaitsForAnOfflineDevice(t *testing.T) {
@@ -531,4 +533,13 @@ func TestRealTransferBetweenTwoApps(t *testing.T) {
 		}
 		t.Logf("round %d: %s", round, time.Since(started))
 	}
+	item, err := pc.SendToDevices([]string{laptopID}, []string{folder}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "archive sent", 60*time.Second, func() bool { return queueState(t, pc, item.ID) == transfer.QueueStateCompleted })
+	waitFor(t, "staged archive removed", 5*time.Second, func() bool {
+		_, err := os.Stat(item.SourceRefs[0])
+		return os.IsNotExist(err)
+	})
 }
