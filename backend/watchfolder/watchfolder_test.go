@@ -69,78 +69,59 @@ func TestIgnoreRulesAndPreexistingFiles(t *testing.T) {
 
 func TestSettleAndSortedBatch(t *testing.T) {
 	dir := t.TempDir()
-	readyCh := make(chan []string, 8)
-	w := start(dir, 40*time.Millisecond, 80*time.Millisecond, func(paths []string) {
-		readyCh <- paths
-	})
-	defer w.Close()
+	w := newManual(dir)
+	w.scan()
 
-	// Create two files simultaneously so they settle in the same scan.
 	bPath := filepath.Join(dir, "b.txt")
 	aPath := filepath.Join(dir, "a.txt")
 	mustWriteFile(t, bPath, "beta")
 	mustWriteFile(t, aPath, "alpha")
+	w.scan()
+	w.expect(t, nil)
 
-	got := waitBatch(t, readyCh, time.Second)
-	want := []string{aPath, bPath}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %v, want sorted %v", got, want)
-	}
+	w.age()
+	w.scan()
+	w.expect(t, []string{aPath, bPath})
 }
 
 func TestContinuousGrowthDelaysSettle(t *testing.T) {
 	dir := t.TempDir()
-	readyCh := make(chan []string, 8)
-	w := start(dir, 15*time.Millisecond, 60*time.Millisecond, func(paths []string) {
-		readyCh <- paths
-	})
-	defer w.Close()
+	w := newManual(dir)
+	w.scan()
 
 	p := filepath.Join(dir, "growing.bin")
-	mustWriteFile(t, p, "1")
-	time.Sleep(30 * time.Millisecond)
-	mustWriteFile(t, p, "12")
-	time.Sleep(30 * time.Millisecond)
-	mustWriteFile(t, p, "123")
-
-	// Still shouldn't be reported immediately after the last write.
-	select {
-	case got := <-readyCh:
-		t.Fatalf("reported before settle: %v", got)
-	case <-time.After(25 * time.Millisecond):
+	for _, content := range []string{"1", "12", "123"} {
+		// The time since the change before would be enough to report the file.
+		w.age()
+		mustWriteFile(t, p, content)
+		w.scan()
+		w.scan()
+		w.expect(t, nil)
 	}
 
-	got := waitBatch(t, readyCh, time.Second)
-	if !reflect.DeepEqual(got, []string{p}) {
-		t.Fatalf("got %v, want %v", got, []string{p})
-	}
+	w.age()
+	w.scan()
+	w.expect(t, []string{p})
 }
 
 func TestMissingFolderRecovers(t *testing.T) {
-	base := t.TempDir()
-	dir := filepath.Join(base, "watchme")
-
-	readyCh := make(chan []string, 8)
-	w := start(dir, 15*time.Millisecond, 40*time.Millisecond, func(paths []string) {
-		readyCh <- paths
-	})
-	defer w.Close()
-
-	// Wait past a couple of scans while folder is missing.
-	time.Sleep(45 * time.Millisecond)
+	dir := filepath.Join(t.TempDir(), "watchme")
+	w := newManual(dir)
+	w.scan()
+	w.scan()
 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	// Allow the first successful scan on the empty folder before creating the new file.
-	time.Sleep(35 * time.Millisecond)
+	// The first successful scan only records what is there.
+	w.scan()
 
 	p := filepath.Join(dir, "arrived.txt")
 	mustWriteFile(t, p, "hello")
-	got := waitBatch(t, readyCh, time.Second)
-	if !reflect.DeepEqual(got, []string{p}) {
-		t.Fatalf("got %v, want %v", got, []string{p})
-	}
+	w.scan()
+	w.age()
+	w.scan()
+	w.expect(t, []string{p})
 }
 
 func TestSymlinkIgnored(t *testing.T) {
@@ -220,6 +201,35 @@ func TestCloseWaitsAndIsIdempotent(t *testing.T) {
 
 	if afterClose.Load() {
 		t.Fatal("onReady called after Close returned")
+	}
+}
+
+// manual is a watcher without its own clock: the test scans and lets time pass.
+type manual struct {
+	*Watcher
+	ready []string
+}
+
+func newManual(dir string) *manual {
+	m := &manual{}
+	m.Watcher = &Watcher{
+		dir: dir, settle: time.Hour, files: make(map[string]fileState), stopCh: make(chan struct{}),
+		onReady: func(paths []string) { m.ready = append(m.ready, paths...) },
+	}
+	return m
+}
+
+func (m *manual) age() {
+	for path, state := range m.files {
+		state.stableAt = state.stableAt.Add(-2 * time.Hour)
+		m.files[path] = state
+	}
+}
+
+func (m *manual) expect(t *testing.T, want []string) {
+	t.Helper()
+	if !reflect.DeepEqual(m.ready, want) {
+		t.Fatalf("got %v, want %v", m.ready, want)
 	}
 }
 
