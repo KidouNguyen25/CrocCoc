@@ -34,6 +34,7 @@
     <string name="settings_relay">Relay</string>
     <string name="relay_address">Relay address (host:port)</string>
     <string name="relay_password">Relay password</string>
+    <string name="save">Save</string>
     <string name="relay_save">Save relay</string>
     <string name="relay_reset">Use the public relay</string>
     <string name="relay_saved">Relay saved.</string>

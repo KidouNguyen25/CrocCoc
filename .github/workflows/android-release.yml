@@ -1,0 +1,105 @@
+name: Android release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version in android/app/build.gradle.kts (e.g. 0.4.0)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: croccoc-android-release
+  cancel-in-progress: false
+jobs:
+  # Builds and tests without access to the signing key, so that a failure shows
+  # before anybody approves the release.
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate version and source branch
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Run releases only from reviewed main.'; exit 1; }
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]] || { echo 'Invalid version.'; exit 1; }
+          grep -qF "versionName = \"$VERSION\"" android/app/build.gradle.kts || { echo 'The version does not match build.gradle.kts.'; exit 1; }
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Build the engine for Android
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' > /dev/null
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash backend/engine-spike/android/build.sh
+      - name: Test, lint and build
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          bash android/gradlew -p android :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
+      - name: Check the package
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          apk=android/app/build/outputs/apk/release/app-universal-release-unsigned.apk
+          info="$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk")"
+          grep -q "^package: name='io.github.croccoc.app' versionCode='[0-9]*' versionName='$VERSION'" <<< "$info"
+          if grep -q application-debuggable <<< "$info"; then echo 'The package is a debug build.'; exit 1; fi
+          for abi in arm64-v8a armeabi-v7a x86_64; do unzip -l "$apk" | grep -q "lib/$abi/libcroccoc.so"; done
+          git diff --exit-code
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-unsigned
+          path: android/app/build/outputs/apk/release/app-universal-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: release-signing
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Download the package of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name android-unsigned --dir unsigned
+      - name: Sign
+        env:
+          VERSION: ${{ inputs.version }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          [[ -n "$KEYSTORE" && -n "$KEYSTORE_PASSWORD" ]] || { echo 'Run scripts/create-android-key.ps1 first.'; exit 1; }
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          key="$RUNNER_TEMP/android.p12"
+          trap 'rm -f "$key"' EXIT
+          base64 -d <<< "$KEYSTORE" > "$key"
+          mkdir release
+          apk="release/CrocCoc-$VERSION-android.apk"
+          "$tools/zipalign" -P 16 4 unsigned/app-universal-release-unsigned.apk "$apk"
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias croccoc --ks-pass env:KEYSTORE_PASSWORD "$apk"
+          "$tools/apksigner" verify --print-certs "$apk"
+          cd release && sha256sum "CrocCoc-$VERSION-android.apk" > android-SHA256SUMS.txt && cat android-SHA256SUMS.txt
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: release/*.apk
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh attestation verify "release/CrocCoc-$VERSION-android.apk" --repo "$GITHUB_REPOSITORY"
+          # Never "latest": that one is the Windows release.
+          gh release create "android-v$VERSION" release/*.apk release/android-SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+            --title "CrocCoc v$VERSION (Android)" --notes-file docs/android-release-notes.md --target "$GITHUB_SHA" --latest=false

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import qrcode from 'qrcode-generator'
 import { qrMatrix, qrPath, QR_QUIET_ZONE } from './qr.ts'
 
 test('a short code gives a square matrix with the three finder patterns', () => {
@@ -20,6 +21,16 @@ test('a short code gives a square matrix with the three finder patterns', () => 
 test('same text always gives the same matrix', () => {
   assert.deepEqual(qrMatrix('same-code'), qrMatrix('same-code'))
   assert.notDeepEqual(qrMatrix('code-one'), qrMatrix('code-two'))
+})
+
+test('names with accents are stored as UTF-8', () => {
+  const name = 'Máy bàn của Đức'
+  const bytes = new TextEncoder().encode(name)
+  const utf8 = qrcode.stringToBytes
+  qrcode.stringToBytes = () => [...bytes]
+  const expected = qrMatrix('same bytes')
+  qrcode.stringToBytes = utf8
+  assert.deepEqual(qrMatrix(name), expected)
 })
 
 test('empty or oversized text is rejected without throwing', () => {

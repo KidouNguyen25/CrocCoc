@@ -34,6 +34,7 @@
     <string name="settings_relay">Relay</string>
     <string name="relay_address">Địa chỉ relay (host:port)</string>
     <string name="relay_password">Mật khẩu relay</string>
+    <string name="save">Lưu</string>
     <string name="relay_save">Lưu relay</string>
     <string name="relay_reset">Dùng relay công cộng</string>
     <string name="relay_saved">Đã lưu relay.</string>
