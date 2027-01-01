@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.4.0 — Windows x64 và Android (chưa phát hành)
+
+### Product
+- Ghép đôi thiết bị một lần bằng mã QR hoặc mã dán. Sau đó gửi tệp, thư mục và văn bản bằng một chạm, không cần mã kết nối.
+- Ứng dụng Android quét mã QR bằng camera. Việc đọc mã chạy trên máy, không dùng dịch vụ ngoài.
+- Truyền thẳng trong mạng nội bộ qua relay chạy ngay trong ứng dụng desktop. Khi không có đường nội bộ, phiên dùng relay đã cấu hình.
+- Hàng đợi tự chạy: gửi cho nhiều thiết bị, tự gửi khi thiết bị trực tuyến lại, thử lại khi lỗi.
+- Tự nhận tệp từ thiết bị được chọn, có giới hạn dung lượng. Tệp thực thi luôn cần người dùng đồng ý.
+- Giờ yên lặng: tắt thông báo và tạm dừng tự nhận trong khung giờ đã đặt.
+- Gửi nhanh văn bản, liên kết và clipboard giữa các thiết bị đã ghép đôi.
+- Tìm thiết bị: máy kia phát âm thanh cho tới khi được tắt.
+- Nén nhiều mục thành một tệp ZIP trước khi gửi. Nội dung đã nén sẵn được lưu nguyên, không nén lại.
+- Desktop: dán ảnh chụp màn hình hoặc tệp bằng Ctrl+V để gửi.
+- Desktop: theo dõi một thư mục và tự gửi tệp mới trong đó.
+- Desktop: giữ máy thức khi đang truyền. Có thể cho máy ngủ hoặc tắt khi truyền xong, với 60 giây để hủy.
+- Tự xếp tệp nhận theo ngày hoặc theo thiết bị. Khi trùng tên, tệp mới được đổi tên.
+- Thống kê số tệp, dung lượng và tốc độ. Số liệu chỉ nằm trên máy.
+- Kiểm tra kết nối: báo tình trạng bộ truyền tệp, mạng nội bộ, relay, thiết bị đã ghép đôi và thư mục nhận.
+
+### Engineering
+- Kênh giữa các thiết bị đã ghép đôi dùng TCP 47920. Hai bên chứng minh khóa ECDSA P-256 trước khi trao đổi, mỗi kết nối có khóa mã hóa riêng.
+- Relay nội bộ dùng cổng 47921–47925 và đổi mật khẩu mỗi lần ứng dụng chạy.
+- Khi một bên từ chối hoặc dừng phiên, bên kia được báo ngay. Phiếu hỏi nhận tệp tự đóng và hàng đợi không gửi lại tệp đã bị từ chối.
+- Thiết bị cần ghép đôi lại chỉ được gửi yêu cầu ghép đôi, không gửi được tệp hay văn bản.
+- Ứng dụng Android không thêm phụ thuộc cho camera và mã QR.
+
+### Known limits
+- Điện thoại không làm relay, nên hai điện thoại luôn truyền qua relay đã cấu hình.
+- Bản Android mới có APK debug, chưa ký phát hành. Chưa nghiệm thu trên điện thoại thật.
+- Hành động ngủ và tắt máy chưa được chạy thử tới bước cuối.
+- Windows Firewall có thể hỏi quyền khi ứng dụng mở cổng trong mạng nội bộ.
+
 ## 0.3.0 — Windows x64 (2026-12-15)
 
 ### Product

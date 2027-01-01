@@ -6,62 +6,45 @@ import type { TransferUpdate } from '../transfer.ts'
 import { isRunning } from '../transfer.ts'
 import { SAMPLE_CODE } from '../mockTransfer.ts'
 import { TransferProgress } from './TransferProgress.tsx'
-import { ReceiveOfferDialog } from './ReceiveOfferDialog.tsx'
 
 interface ReceivePanelProps {
   update?: TransferUpdate
   busy: boolean
   isMock: boolean
+  initialCode?: string
   outputDir: string
+  collisionPolicy?: 'rename' | 'reject'
   onOutputDirChange: (path: string) => void
-  sessionDirectory: string
-  decisionPending: boolean
-  decisionError: string
   onStartReceive: (code: string, outputDir: string) => Promise<void>
   onSelectReceiveDirectory?: () => Promise<string[]>
-  onDecideReceive?: (accept: boolean, paths?: string[]) => Promise<void>
+  onOpenFolder?: (transferID: string) => void
   onCancel: () => void
   onReset: () => void
 }
 
 export function ReceivePanel({
-  update,
-  busy,
-  isMock,
-  outputDir,
-  onOutputDirChange,
-  sessionDirectory,
-  decisionPending,
-  decisionError,
-  onStartReceive,
-  onSelectReceiveDirectory,
-  onDecideReceive,
-  onCancel,
-  onReset,
+  update, busy, isMock, initialCode = '', outputDir, collisionPolicy = 'rename', onOutputDirChange,
+  onStartReceive, onSelectReceiveDirectory, onOpenFolder, onCancel, onReset,
 }: ReceivePanelProps) {
   const codeInputRef = useRef<HTMLInputElement>(null)
-  const [code, setCode] = useState('')
+  const [code, setCode] = useState(initialCode)
   const [errorMsg, setErrorMsg] = useState('')
   const [feedback, setFeedback] = useState('')
-  const [folderCopied, setFolderCopied] = useState(false)
 
   const state = update?.state ?? 'IDLE'
-  const activeRunning = isRunning(state)
-  const isAwaiting = state === 'AWAITING_ACCEPTANCE' && !!update?.receiveOffer
 
   const handlePasteCode = async () => {
     try {
       const text = await navigator.clipboard.readText()
-      if (text) {
-        const normalized = normalizeReceiveCode(text)
-        if (!normalized) {
-          setErrorMsg(tr('Lời nhắn chia sẻ không chứa mã CrocCoc hợp lệ.'))
-          return
-        }
-        setCode(normalized)
-        setErrorMsg('')
-        setFeedback(tr('Đã dán mã từ clipboard.'))
+      if (!text) return
+      const normalized = normalizeReceiveCode(text)
+      if (!normalized) {
+        setErrorMsg(tr('Lời nhắn chia sẻ không chứa mã CrocCoc hợp lệ.'))
+        return
       }
+      setCode(normalized)
+      setErrorMsg('')
+      setFeedback(tr('Đã dán mã từ clipboard.'))
     } catch {
       setErrorMsg(tr('Không thể đọc bộ nhớ tạm. Hãy dán mã thủ công.'))
     }
@@ -87,8 +70,8 @@ export function ReceivePanel({
     }
   }
 
-  const handleStart = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault()
+  const handleStart = async (e: React.FormEvent) => {
+    e.preventDefault()
     if (busy) return
     const trimmedCode = normalizeReceiveCode(code)
     const trimmedDir = outputDir.trim()
@@ -106,20 +89,10 @@ export function ReceivePanel({
     setErrorMsg('')
     try {
       await onStartReceive(trimmedCode, trimmedDir)
-      setCode('') // Do not retain the secret passphrase in the input field
+      setCode('')
       if (isMock) setFeedback(tr('Đã nhận diện mã mẫu. Không có tệp nào được tải xuống.'))
     } catch (err) {
       setErrorMsg(describeTransferError(err, tr('Không thể bắt đầu phiên nhận.')))
-    }
-  }
-
-  const handleCopyFolderPath = async () => {
-    try {
-      await navigator.clipboard.writeText(sessionDirectory)
-      setFolderCopied(true)
-      setTimeout(() => setFolderCopied(false), 2000)
-    } catch {
-      setErrorMsg(tr('Không thể sao chép đường dẫn. Hãy sao chép thủ công.'))
     }
   }
 
@@ -136,25 +109,19 @@ export function ReceivePanel({
         <h1 id="receive-title" tabIndex={-1}>
           {tr('Nhận tệp')}
         </h1>
-        <p>{tr('Nhập mã do người gửi cung cấp để bắt đầu.')}</p>
+        <p>{tr('Nhập mã của người gửi. Thiết bị đã ghép đôi gửi thẳng, không cần mã.')}</p>
       </header>
 
       <form
         className={isMock ? 'panel receive-form form-panel preview-form' : 'panel receive-form form-panel'}
         id="receive-form"
-        onSubmit={handleStart}
+        onSubmit={e => void handleStart(e)}
         noValidate
       >
         <div className="panel-head">
           <h2>{tr('Kết nối với người gửi')}</h2>
           {isMock && (
-            <button
-              type="button"
-              className="sample"
-              id="fill-code"
-              onClick={handleFillSample}
-              disabled={busy}
-            >
+            <button type="button" className="sample" id="fill-code" onClick={handleFillSample} disabled={busy}>
               {tr('Dùng mã mẫu')}
             </button>
           )}
@@ -162,7 +129,7 @@ export function ReceivePanel({
 
         <div className="receive-fields">
           <div className="receive-field">
-            <label htmlFor="receive-code">{tr('Mã Croc')}</label>
+            <label htmlFor="receive-code">{tr('Mã kết nối')}</label>
             <div className="code-input-group">
               <input
                 id="receive-code"
@@ -183,13 +150,7 @@ export function ReceivePanel({
                 aria-describedby="receive-feedback"
               />
               {!isMock && (
-                <button
-                  type="button"
-                  className="button secondary"
-                  onClick={() => void handlePasteCode()}
-                  disabled={busy}
-                  title={tr('Dán từ clipboard')}
-                >
+                <button type="button" className="button tonal-leaf" onClick={() => void handlePasteCode()} disabled={busy} title={tr('Dán từ clipboard')}>
                   {tr('Dán')}
                 </button>
               )}
@@ -198,7 +159,9 @@ export function ReceivePanel({
 
           {!isMock && (
             <div className="receive-field">
-              <label htmlFor="receive-dir">{tr('Thư mục lưu tệp')}</label>
+              <label htmlFor="receive-dir">
+                {tr('Thư mục lưu tệp')} · {collisionPolicy === 'reject' ? tr('Từ chối ghi đè') : tr('Tự động đổi tên')}
+              </label>
               <div className="dir-input-group">
                 <input
                   id="receive-dir"
@@ -209,12 +172,7 @@ export function ReceivePanel({
                   disabled={busy}
                 />
                 {onSelectReceiveDirectory && (
-                  <button
-                    type="button"
-                    className="button secondary"
-                    onClick={() => void handleSelectFolder()}
-                    disabled={busy}
-                  >
+                  <button type="button" className="button secondary" onClick={() => void handleSelectFolder()} disabled={busy}>
                     {tr('Chọn')}
                   </button>
                 )}
@@ -223,15 +181,9 @@ export function ReceivePanel({
           )}
         </div>
 
-        {errorMsg ? (
-          <p className="panel-note" id="receive-feedback" role="status" data-error="">
-            {errorMsg}
-          </p>
-        ) : (
-          <p className="panel-note" id="receive-feedback" role="status">
-            {feedback || (isMock ? tr('Mã nhập chỉ được kiểm tra trong bản xem trước.') : tr('Nhập mã kết nối an toàn.'))}
-          </p>
-        )}
+        <p className="panel-note" id="receive-feedback" role="status" data-error={errorMsg ? '' : undefined}>
+          {errorMsg || feedback || (isMock ? tr('Mã nhập chỉ được kiểm tra trong bản xem trước.') : tr('Bạn xem danh sách tệp và đồng ý trước khi tải về.'))}
+        </p>
 
         <div className="panel-foot">
           <span />
@@ -240,7 +192,7 @@ export function ReceivePanel({
             type="submit"
             disabled={busy || (!isMock && (!normalizeReceiveCode(code) || !outputDir.trim()))}
           >
-            {activeRunning ? tr('Tạo phiên nhận khác') : isMock ? tr('Kiểm tra mã') : tr('Nhận tệp')}
+            {isRunning(state) ? tr('Tạo phiên nhận khác') : isMock ? tr('Kiểm tra mã') : tr('Nhận tệp')}
             <svg className="icon" aria-hidden="true">
               <use href="#i-arrow" />
             </svg>
@@ -248,49 +200,16 @@ export function ReceivePanel({
         </div>
       </form>
 
-      {/* Progress and results */}
-      {state !== 'IDLE' && !isAwaiting && (
-        <div className="panel narrow" style={{ marginTop: '16px' }}>
-          <TransferProgress
-            update={update}
-            direction="receive"
-            isDesktop={!isMock}
-            onCancel={onCancel}
-            onReset={handleResetAll}
-          />
-
-          {state === 'COMPLETED' && !isMock && sessionDirectory && (
-            <div style={{ marginTop: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-              <span style={{ fontSize: '13px', color: 'var(--muted)' }}>
-                {tr('Đã lưu tại:')} <code style={{ color: 'var(--leaf)' }}>{sessionDirectory}</code>
-              </span>
-              <button
-                type="button"
-                className="button secondary"
-                onClick={() => void handleCopyFolderPath()}
-              >
-                {folderCopied ? tr('Đã sao chép') : tr('Sao chép đường dẫn')}
-              </button>
+      {state !== 'IDLE' && state !== 'AWAITING_ACCEPTANCE' && (
+        <div className={isMock ? 'panel receive-form preview-form' : 'panel receive-form'}>
+          <TransferProgress update={update} direction="receive" isDesktop={!isMock} onCancel={onCancel} onReset={handleResetAll} />
+          {state === 'COMPLETED' && onOpenFolder && update && (
+            <div className="panel-foot">
+              <span />
+              <button type="button" className="button tonal-leaf" onClick={() => onOpenFolder(update.transferID)}>{tr('Mở thư mục')}</button>
             </div>
           )}
         </div>
-      )}
-
-      {/* Offer dialog when awaiting user decision */}
-      {isAwaiting && update?.receiveOffer && (
-        <ReceiveOfferDialog
-          key={update.receiveOffer.offerID}
-          offer={update.receiveOffer}
-          onDecide={(accept, paths) => {
-            if (onDecideReceive) {
-              void onDecideReceive(accept, paths)
-            } else if (!accept) {
-              onCancel()
-            }
-          }}
-          disabled={decisionPending}
-          error={decisionError}
-        />
       )}
     </section>
   )

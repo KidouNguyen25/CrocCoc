@@ -14,6 +14,15 @@ type EngineServiceConfig struct {
 	RelayLabel     string
 	RelayConfigErr error
 	EventSink      func(Update)
+	// Policy is read when a transfer starts; nil means the defaults.
+	Policy func() RuntimePolicy
+}
+
+// SessionOptions overrides the configured relay for one transfer, for example
+// with a relay in the local network. Such a transfer cannot be resumed later.
+type SessionOptions struct {
+	RelayAddress  string
+	RelayPassword string
 }
 
 // EngineController extends the bootstrap Service with receive consent and

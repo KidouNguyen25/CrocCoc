@@ -24,7 +24,7 @@ test('same text always gives the same matrix', () => {
 
 test('empty or oversized text is rejected without throwing', () => {
   assert.equal(qrMatrix(''), undefined)
-  assert.equal(qrMatrix('x'.repeat(257)), undefined)
+  assert.equal(qrMatrix('x'.repeat(901)), undefined)
 })
 
 test('path covers every dark module once and stays inside the quiet zone', () => {

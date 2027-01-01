@@ -38,7 +38,7 @@ export function useReleaseTrust(enabled: boolean) {
 }
 export function ReleaseTrustPanel({ trust, openWebsite }: { trust: ReturnType<typeof useReleaseTrust>; openWebsite: () => void }) {
   return (
-    <div style={{ marginTop: '16px' }}>
+    <div className="trust-block">
       <strong>{tr('Xác thực ứng dụng')}</strong>
       <p className="panel-note" role="status" aria-live="polite">
         {trust.checking ? tr('Đang kiểm tra với website CrocCoc…') : trust.result ? messages[trust.result.state] ?? tr('Chưa xác thực.') : tr('Chưa xác thực.')}

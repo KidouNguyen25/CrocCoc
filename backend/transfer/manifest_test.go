@@ -53,6 +53,9 @@ func TestValidateManifestRejectsCollisionsAndInvalidSizes(t *testing.T) {
 }
 
 func TestValidateManifestEnforcesQuota(t *testing.T) {
+	if total, err := ValidateManifest([]ManifestEntry{{Path: "large.bin", SizeBytes: MaxManifestBytes}}); err != nil || total != MaxManifestBytes {
+		t.Fatalf("exact 50 GiB quota should be accepted: total=%d err=%v", total, err)
+	}
 	cases := [][]ManifestEntry{
 		{{Path: "big", SizeBytes: MaxManifestBytes + 1}},
 		{{Path: "a", SizeBytes: MaxManifestBytes}, {Path: "b", SizeBytes: 1}},

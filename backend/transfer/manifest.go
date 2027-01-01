@@ -9,7 +9,9 @@ import (
 
 const (
 	MaxManifestEntries = 10_000
-	MaxManifestBytes   = int64(20) << 30
+	// Keep the manifest quota above the 50 GB acceptance target while bounding
+	// aggregate peer-declared payload size before any receive staging begins.
+	MaxManifestBytes   = int64(50) << 30
 	maxWindowsPathUnit = 260 // Conservative MVP limit, including the terminating NUL.
 )
 

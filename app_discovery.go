@@ -9,7 +9,7 @@ import (
 
 func (a *App) SetLANDiscoveryEnabled(enabled bool) error {
 	if !enabled {
-		a.discovery.Disable()
+		a.stopConnect()
 		return nil
 	}
 	a.updates.mu.Lock()
@@ -20,7 +20,11 @@ func (a *App) SetLANDiscoveryEnabled(enabled bool) error {
 	if runtime.GOOS != "windows" {
 		return discovery.ErrUnavailable
 	}
-	return a.discovery.Enable()
+	if err := a.discovery.Enable(); err != nil {
+		return err
+	}
+	go a.startConnect()
+	return nil
 }
 
 func (a *App) GetLANDiscovery() discovery.Snapshot {

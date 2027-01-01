@@ -8,6 +8,7 @@ Danh sách phụ thuộc chi tiết kèm phiên bản được ghi trong hai t�
 ------------------------------------------------------------------------------
 1. croc (github.com/schollz/croc/v11 — v11.6.4)
    Đóng gói trong worker truyền tệp: bin/croccoc-engine.exe
+   và trong CrocCoc.exe (relay trong mạng nội bộ).
    Nguồn: https://github.com/schollz/croc
    Giấy phép: MIT License
 ------------------------------------------------------------------------------

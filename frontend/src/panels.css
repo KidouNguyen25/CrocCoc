@@ -1,0 +1,156 @@
+.stats-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px 32px;
+}
+
+@media (max-width: 1080px) {
+  .stats-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.stats-chart-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.stats-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.stats-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.stats-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stats-swatch {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 auto;
+}
+
+.stats-swatch-sent {
+  background: var(--leaf);
+}
+
+.stats-swatch-received {
+  background: var(--info);
+}
+
+.file-list .diag-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.diag-row-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.diag-row-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.diag-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.diag-detail {
+  font-family: var(--code-font);
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.diag-advice {
+  margin: 0;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.file-list .inbox-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 12px 0;
+}
+
+.inbox-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.inbox-sender {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.inbox-time {
+  font-family: var(--code-font);
+  font-size: 11px;
+  color: var(--faint);
+  flex: 0 0 auto;
+}
+
+.inbox-body {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.inbox-body-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.inbox-row-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inbox-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}

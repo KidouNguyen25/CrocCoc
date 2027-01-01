@@ -15,3 +15,5 @@ func attachWorkerJob(*exec.Cmd) (*workerJob, error) {
 func (*workerJob) Terminate() {}
 
 func (*workerJob) Close() {}
+
+func (*workerJob) limitUpload(int64) error { return nil }

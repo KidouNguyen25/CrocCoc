@@ -1,13 +1,17 @@
 import { tr } from '../i18n.ts'
 import { describeTransferError } from '../utils/transferErrors.ts'
-import { useEffect, useState, useRef } from 'react'
-import type { DroppedSource, ShareChannel, TransferUpdate } from '../transfer.ts'
+import { useEffect, useRef, useState } from 'react'
+import type { DeviceView, DroppedSource, JunkResult, ShareChannel, TransferUpdate } from '../transfer.ts'
 import { isRunning } from '../transfer.ts'
 import { formatBytes } from '../utils/formatters.ts'
 import { FileList } from './FileList.tsx'
 import type { SelectedFileItem } from './FileList.tsx'
 import { TransferProgress } from './TransferProgress.tsx'
-import logoMark from '../assets/croccoc-mark.svg'
+import { ConnectionQR } from './ConnectionQR.tsx'
+import { DeviceIcon, deviceStatus, isUsable, SwitchRow } from './common.tsx'
+
+export type SendInput = { paths: string[] } | { text: string }
+export type TextKind = 'text' | 'url' | 'contact'
 
 function sourceRootName(path: string): string {
   const trimmed = path.replace(/[/\\]+$/, '')
@@ -29,233 +33,158 @@ function appendDistinctRoots(existing: SelectedFileItem[], incoming: SelectedFil
   return merged
 }
 
+function textKind(body: string): TextKind {
+  const text = body.trim()
+  if (/^https?:\/\/\S+$/i.test(text)) return 'url'
+  return text.startsWith('BEGIN:VCARD') ? 'contact' : 'text'
+}
+
 interface SendPanelProps {
   hidden: boolean
   update?: TransferUpdate
   connectionCode?: string
   busy: boolean
   isMock: boolean
-  onStartSend: (paths: string[]) => Promise<void>
-  subscribeFileDrop?: (handler: (paths: string[]) => void) => () => void
+  devices: DeviceView[]
+  zipByDefault: boolean
+  /** Files and texts from a drop, a paste, Explorer or another screen. */
+  subscribeInput: (handler: (input: SendInput) => void) => () => void
+  onStartSend: (paths: string[], zip: boolean) => Promise<void>
+  onSendToDevices: (deviceIDs: string[], paths: string[], zip: boolean) => Promise<void>
+  onSendText: (deviceIDs: string[], kind: TextKind, body: string) => Promise<void>
   inspectDroppedPaths?: (paths: string[]) => Promise<DroppedSource[]>
+  countJunk?: (paths: string[]) => Promise<JunkResult>
   onSelectPaths?: (kind: 'sendFiles' | 'sendDirectory') => Promise<string[]>
   onCopySendCode?: () => Promise<void>
   onShareSendCode?: (channel: ShareChannel) => Promise<void>
+  onOpenPairing: () => void
   onCancel: () => void
   onReset: () => void
 }
 
 export function SendPanel({
-  hidden,
-  update,
-  connectionCode,
-  busy,
-  isMock,
-  onStartSend,
-  onSelectPaths,
-  subscribeFileDrop,
-  inspectDroppedPaths,
-  onCopySendCode,
-  onShareSendCode,
-  onCancel,
-  onReset,
+  hidden, update, connectionCode, busy, isMock, devices, zipByDefault, subscribeInput, onStartSend, onSendToDevices,
+  onSendText, inspectDroppedPaths, countJunk, onSelectPaths, onCopySendCode, onShareSendCode, onOpenPairing, onCancel, onReset,
 }: SendPanelProps) {
+  const [mode, setMode] = useState<'files' | 'text'>('files')
   const [items, setItems] = useState<SelectedFileItem[]>([])
   const currentItems = useRef(items)
   currentItems.current = items
-  const [isDragOver, setIsDragOver] = useState(false)
+  const [text, setText] = useState('')
+  const [chosen, setChosen] = useState<string[]>([])
+  const [zipChoice, setZipChoice] = useState<boolean>()
+  const [junk, setJunk] = useState<JunkResult>()
+  const [starting, setStarting] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [copyStatus, setCopyStatus] = useState('')
-
+  const [sharing, setSharing] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const startButtonRef = useRef<HTMLButtonElement>(null)
-  const hasItems = items.length > 0
-  useEffect(() => {
-    if (hasItems) startButtonRef.current?.focus()
-  }, [hasItems])
-
-  const folderInputRef = useRef<HTMLInputElement>(null)
 
   const state = update?.state ?? 'IDLE'
   const activeCode = update?.connectionCode || connectionCode || ''
-  const hasCode = Boolean(activeCode)
-  const activeRunning = isRunning(state)
+  const waiting = state === 'WAITING_FOR_PEER' || state === 'PREPARING'
+  const targets = devices.filter(isUsable)
+  const recipients = targets.filter(device => chosen.includes(device.deviceID))
+  const zip = zipChoice ?? zipByDefault
+  const hasContent = mode === 'files' ? items.length > 0 : text.trim() !== ''
+  const disabled = busy || starting
 
-  const addItems = (incoming: SelectedFileItem[]) => {
-    const preview = appendDistinctRoots(items, incoming)
-    setErrorMsg(
-      preview.length < items.length + incoming.length
-        ? tr('Đã bỏ qua mục có đường dẫn hoặc tên gốc trùng với mục đã chọn.')
-        : '',
-    )
-    setItems((prev) => appendDistinctRoots(prev, incoming))
+  const addItems = (incoming: SelectedFileItem[], skipped = 0) => {
+    const merged = appendDistinctRoots(currentItems.current, incoming)
+    const duplicate = skipped > 0 || merged.length < currentItems.current.length + incoming.length
+    currentItems.current = merged
+    setItems(merged)
+    setMode('files')
+    setErrorMsg(duplicate ? tr('Đã bỏ qua mục trùng đường dẫn hoặc tên gốc.') : '')
   }
 
-  // Native OS paths, never browser File.path. Ignore late previews after
-  // switching mode, hiding the send panel, or starting a transfer.
   useEffect(() => {
-    if (hidden || busy || !subscribeFileDrop || !inspectDroppedPaths) return
     let active = true
-    let inspecting = false
-    // Paths that arrive while a preview is running (for example several Explorer
-    // launches at once) wait for the next round instead of being lost.
-    let queued: string[] = []
-    const inspect = (paths: string[]) => {
-      inspecting = true
-      void inspectDroppedPaths(paths).then(sources => {
-        if (!active) return
-        const incoming = sources.map(source => ({ ...source, id: source.path }))
-        const preview = appendDistinctRoots(currentItems.current, incoming)
-        const duplicate = sources.length < paths.length || preview.length < currentItems.current.length + incoming.length
-        setItems(prev => appendDistinctRoots(prev, incoming))
-        setErrorMsg(duplicate ? tr('Đã bỏ qua mục trùng đường dẫn hoặc tên gốc.') : '')
-      }).catch(err => {
-        if (active) setErrorMsg(describeTransferError(err, tr('Không thể đọc nguồn kéo thả.')))
-      }).finally(() => {
-        inspecting = false
-        if (active && queued.length > 0) {
-          const next = queued
-          queued = []
-          inspect(next)
-        }
-      })
-    }
-    const unsubscribe = subscribeFileDrop(paths => {
-      if (!active) return
-      if (inspecting) {
-        queued = [...queued, ...paths].slice(0, 256)
+    let chain = Promise.resolve()
+    const unsubscribe = subscribeInput(input => {
+      if ('text' in input) {
+        setMode('text')
+        setText(input.text)
+        setErrorMsg('')
         return
       }
-      inspect(paths)
+      if (!inspectDroppedPaths) return
+      chain = chain.then(async () => {
+        try {
+          const sources = await inspectDroppedPaths(input.paths)
+          if (active) addItems(sources.map(source => ({ ...source, id: source.path })), input.paths.length - sources.length)
+        } catch (err) {
+          if (active) setErrorMsg(describeTransferError(err, tr('Không thể đọc nguồn kéo thả.')))
+        }
+      })
     })
     return () => { active = false; unsubscribe() }
-  }, [hidden, busy, subscribeFileDrop, inspectDroppedPaths])
+  }, [subscribeInput, inspectDroppedPaths])
 
-  const handleFilesAdded = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || e.target.files.length === 0) return
-    const newItems: SelectedFileItem[] = Array.from(e.target.files).map((file) => ({
-      id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
-      name: file.name,
-      path: (file as File & { path?: string }).path || file.name,
-      size: file.size,
-      isDirectory: false,
-    }))
-    addItems(newItems)
-    e.target.value = ''
-  }
+  // Build output and caches are only worth a hint when a folder is selected.
+  const folderKey = items.filter(item => item.isDirectory).map(item => item.path).join('\n')
+  useEffect(() => {
+    setJunk(undefined)
+    if (!folderKey || !countJunk) return
+    let active = true
+    void countJunk(folderKey.split('\n')).then(result => { if (active) setJunk(result) }).catch(() => undefined)
+    return () => { active = false }
+  }, [folderKey, countJunk])
 
-  const handleFolderAdded = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || e.target.files.length === 0) return
-    const files = Array.from(e.target.files)
-    const firstRel = files[0].webkitRelativePath || ''
-    const folderName = firstRel.split('/')[0] || tr('Thư mục')
-    const totalSize = files.reduce((sum, f) => sum + f.size, 0)
-    const folderPath = (files[0] as File & { path?: string }).path
-      ? (files[0] as File & { path?: string }).path!.replace(/[/\\][^/\\]+$/, '')
-      : folderName
+  const addBrowserFiles = (files: FileList | File[]) => addItems(Array.from(files).map(file => ({
+    id: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`, name: file.name, path: file.name, size: file.size, isDirectory: false,
+  })))
 
-    const newFolderItem: SelectedFileItem = {
-      id: `${folderName}-${Date.now()}-${Math.random()}`,
-      name: folderName,
-      path: folderPath,
-      size: totalSize,
-      isDirectory: true,
+  const pick = async (kind: 'sendFiles' | 'sendDirectory') => {
+    if (!onSelectPaths) {
+      fileInputRef.current?.click()
+      return
     }
-    addItems([newFolderItem])
-    e.target.value = ''
-  }
-
-  const handleNativeSelect = async (kind: 'sendFiles' | 'sendDirectory') => {
-    if (!onSelectPaths) return
     try {
-      const paths = await onSelectPaths(kind)
-      if (paths.length === 0) return
-      addItems(
-        paths.filter(Boolean).map((path, index) => ({
-          id: `${path}-${Date.now()}-${index}`,
-          path,
-          name: sourceRootName(path),
-          isDirectory: kind === 'sendDirectory',
-        })),
-      )
+      const paths = (await onSelectPaths(kind)).filter(Boolean)
+      if (paths.length > 0) {
+        addItems(paths.map(path => ({ id: path, path, name: sourceRootName(path), isDirectory: kind === 'sendDirectory' })))
+      }
     } catch (err) {
       setErrorMsg(describeTransferError(err, tr('Không thể chọn đường dẫn.')))
     }
   }
 
-  const handleSampleFiles = () => {
-    addItems([
-      {
-        id: 'sample-zip',
-        name: 'CrocCoc-demo.zip',
-        path: 'CrocCoc-demo.zip',
-        size: 2654208,
-        isDirectory: false,
-      },
-    ])
-  }
-
-  const handleRemoveItem = (id: string) => {
-    setItems((prev) => prev.filter((item) => item.id !== id))
-  }
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault()
-    setIsDragOver(false)
-    if (busy) return
-    if (onSelectPaths) {
-      if (!subscribeFileDrop || !inspectDroppedPaths) setErrorMsg(tr('Hãy dùng nút Chọn tệp/Chọn thư mục để lấy đường dẫn thật từ Windows.'))
-      return
-    }
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const dropped: SelectedFileItem[] = Array.from(e.dataTransfer.files).map((f) => ({
-        id: `${f.name}-${f.size}-${Date.now()}-${Math.random()}`,
-        name: f.name,
-        path: (f as File & { path?: string }).path || f.name,
-        size: f.size,
-        isDirectory: false,
-      }))
-      addItems(dropped)
-    }
-  }
-
-  const handleStart = async () => {
-    if (items.length === 0) {
-      setErrorMsg(tr('Vui lòng chọn ít nhất một tệp hoặc thư mục để gửi.'))
-      return
-    }
+  const start = async (toDevices: boolean) => {
+    if (!hasContent || disabled) return
+    setStarting(true)
     setErrorMsg('')
     setCopyStatus('')
-    const paths = items.map((i) => i.path)
+    const ids = toDevices ? recipients.map(device => device.deviceID) : []
     try {
-      await onStartSend(paths)
+      if (mode === 'text') {
+        await onSendText(ids, textKind(text), text)
+        setText('')
+      } else {
+        const paths = items.map(item => item.path)
+        await (toDevices ? onSendToDevices(ids, paths, zip) : onStartSend(paths, zip))
+        if (toDevices) setItems([])
+      }
     } catch (err) {
       setErrorMsg(describeTransferError(err, tr('Không thể bắt đầu phiên gửi.')))
+    } finally {
+      setStarting(false)
     }
   }
 
   const handleCopy = async () => {
     if (!activeCode) return
-    if (!isMock && onCopySendCode) {
-      try {
-        await onCopySendCode()
-        setCopyStatus(tr('Đã sao chép mã an toàn.'))
-      } catch {
-        setCopyStatus(tr('Không thể sao chép an toàn. Vui lòng đọc mã trực tiếp trên màn hình.'))
-      }
-      return
-    }
     try {
-      await navigator.clipboard.writeText(activeCode)
-      setCopyStatus(tr('Đã sao chép mã.'))
+      if (!isMock && onCopySendCode) await onCopySendCode()
+      else await navigator.clipboard.writeText(activeCode)
+      setCopyStatus(tr('Đã chép mã.'))
     } catch {
-      setCopyStatus(tr('Mã đã sẵn sàng. Hãy chọn và sao chép thủ công.'))
+      setCopyStatus(tr('Không thể sao chép an toàn. Vui lòng đọc mã trực tiếp trên màn hình.'))
     }
   }
 
-  const [sharing, setSharing] = useState(false)
   const handleShare = async (channel: ShareChannel) => {
-    if (!activeCode || !onShareSendCode || state !== 'WAITING_FOR_PEER' || sharing) return
+    if (!onShareSendCode || state !== 'WAITING_FOR_PEER' || sharing) return
     setSharing(true)
     try {
       await onShareSendCode(channel)
@@ -267,9 +196,10 @@ export function SendPanel({
     }
   }
 
-  const handleResetAll = () => {
+  const resetAll = () => {
     onReset()
     setItems([])
+    setText('')
     setErrorMsg('')
     setCopyStatus('')
   }
@@ -278,236 +208,139 @@ export function SendPanel({
   const selectionSummary = items.length === 0
     ? tr('Chưa chọn tệp')
     : tr(`${items.length} mục${items.every(item => item.size !== undefined) ? ' / ' + formatBytes(totalSize) : ''}`)
-
-  let sendStateText = tr('Chưa tạo')
-  if (hasCode) sendStateText = tr('Sẵn sàng')
-  if (state === 'TRANSFERRING') sendStateText = tr('Đang truyền')
-  if (state === 'COMPLETED') sendStateText = tr('Hoàn tất')
-  if (state === 'FAILED') sendStateText = tr('Lỗi')
-  if (state === 'CANCELLED') sendStateText = tr('Đã hủy')
-
-  const noteText = copyStatus || (
-    hasCode
-      ? (isMock ? tr('Dùng mã này để thử màn hình Nhận tệp.') : tr('Gửi mã này cho người nhận.'))
-      : (isMock ? tr('Mã sẽ xuất hiện sau khi chọn tệp và tạo mã mẫu.') : tr('Mã sẽ xuất hiện sau khi chọn tệp và bấm Tạo mã.'))
-  )
+  const zipHint = junk && junk.entries > 0
+    ? tr(`Bỏ ${junk.entries} thư mục thừa như node_modules, .git và cache, bớt ${formatBytes(junk.bytes)}.`)
+    : tr('Bỏ node_modules, .git, cache và tệp tạm. Tệp gốc không thay đổi.')
 
   return (
     <section className="screen" id="gui" aria-labelledby="send-title" hidden={hidden}>
-      <header className="intro">
-        <h1 id="send-title" tabIndex={-1}>
-          {tr('Gửi tệp')}
-        </h1>
-        <p>{tr('Chọn tệp, tạo mã và chia sẻ với người nhận.')}</p>
+      <header className="intro intro-row">
+        <div>
+          <h1 id="send-title" tabIndex={-1}>{tr('Gửi')}</h1>
+          <p>{tr('Gửi thẳng tới thiết bị đã ghép đôi, hoặc tạo mã cho người khác.')}</p>
+        </div>
+        <div className="segmented seg-leaf seg-large" role="group" aria-label={tr('Loại nội dung')}>
+          <button type="button" className={mode === 'files' ? 'active' : ''} aria-pressed={mode === 'files'} onClick={() => setMode('files')}>{tr('Tệp')}</button>
+          <button type="button" className={mode === 'text' ? 'active' : ''} aria-pressed={mode === 'text'} onClick={() => setMode('text')}>{tr('Văn bản')}</button>
+        </div>
       </header>
 
-      {/* Hidden inputs */}
-      <input
-        ref={fileInputRef}
-        id="picker"
-        type="file"
-        multiple
-        hidden
-        onChange={handleFilesAdded}
-      />
-      <input
-        ref={folderInputRef}
-        type="file"
-        // @ts-expect-error webkitdirectory is standard for folder picker
-        webkitdirectory=""
-        hidden
-        onChange={handleFolderAdded}
-      />
+      <input ref={fileInputRef} type="file" multiple hidden onChange={e => { if (e.target.files) addBrowserFiles(e.target.files); e.target.value = '' }} />
 
       <div className="send-grid">
-        {/* Left: Queue Panel */}
-        <section className={'panel queue' + (!busy && !hidden && subscribeFileDrop && inspectDroppedPaths ? ' native-drop-target' : '')} aria-labelledby="files-title" data-over={isDragOver ? '' : undefined}>
+        <section className={'panel queue' + (onSelectPaths ? ' native-drop-target' : '')} aria-labelledby="files-title">
           <div className="panel-head">
-            <h2 id="files-title">{tr('Tệp gửi')}</h2>
-            {isMock && (
-              <button
-                type="button"
-                className="sample"
-                id="sample"
-                onClick={handleSampleFiles}
-                disabled={busy}
-              >
-                {tr('Dùng tệp mẫu')}
-              </button>
-            )}
+            <h2 id="files-title">{mode === 'files' ? tr('Tệp cần gửi') : tr('Văn bản cần gửi')}</h2>
+            <div className="panel-head-actions">
+              {mode === 'files' && <span className="pill pill-round pill-neutral" id="selection" role="status">{selectionSummary}</span>}
+              {isMock && mode === 'files' && (
+                <button type="button" className="sample" disabled={disabled}
+                  onClick={() => addItems([{ id: 'sample-zip', name: 'CrocCoc-demo.zip', path: 'CrocCoc-demo.zip', size: 2654208, isDirectory: false }])}>
+                  {tr('Dùng tệp mẫu')}
+                </button>
+              )}
+            </div>
           </div>
 
-          {items.length === 0 ? (
-            <div
-              className="drop"
-              id="drop"
-              data-over={isDragOver ? '' : undefined}
-              onDragOver={(e) => {
-                e.preventDefault()
-                setIsDragOver(true)
-              }}
-              onDragLeave={() => setIsDragOver(false)}
-              onDrop={handleDrop}
-            >
-              <div className="drop-icon">
-                <svg className="icon" aria-hidden="true">
-                  <use href="#i-upload" />
-                </svg>
-              </div>
-              <p>
-                <strong>{onSelectPaths && !subscribeFileDrop ? tr('Chọn tệp hoặc thư mục') : tr('Kéo và thả tệp hoặc thư mục vào đây')}</strong>
-              </p>
-              <div className="drop-actions">
-                <button
-                  type="button"
-                  className="button primary"
-                  id="pick"
-                  onClick={() =>
-                    onSelectPaths ? void handleNativeSelect('sendFiles') : fileInputRef.current?.click()
-                  }
-                  disabled={busy}
-                >
-                  {tr('Chọn tệp')}
-                </button>
-                {onSelectPaths && (
-                  <button
-                    type="button"
-                    className="button secondary"
-                    onClick={() => void handleNativeSelect('sendDirectory')}
-                    disabled={busy}
-                  >
-                    {tr('Chọn thư mục')}
-                  </button>
-                )}
-              </div>
-            </div>
+          {mode === 'text' ? (
+            <textarea className="send-text" rows={9} value={text} aria-label={tr('Văn bản cần gửi')} disabled={disabled}
+              placeholder={tr('Nhập văn bản, liên kết hoặc danh thiếp vCard')} onChange={e => { setText(e.target.value); setErrorMsg('') }} />
           ) : (
-            <div id="queue-items">
-              <FileList items={items} onRemove={handleRemoveItem} disabled={busy} />
-              <div className="queue-actions">
-                <button
-                  type="button"
-                  className="button secondary"
-                  id="pick-more"
-                  onClick={() =>
-                    onSelectPaths ? void handleNativeSelect('sendFiles') : fileInputRef.current?.click()
-                  }
-                  disabled={busy}
-                >
-                  {tr('Thêm tệp')}
-                </button>
-                {onSelectPaths && (
-                  <button
-                    type="button"
-                    className="button secondary"
-                    onClick={() => void handleNativeSelect('sendDirectory')}
-                    disabled={busy}
-                  >
-                    {tr('Thêm thư mục')}
-                  </button>
-                )}
+            <>
+              <button type="button" className="drop-banner" data-empty={items.length === 0 ? '' : undefined} disabled={disabled} onClick={() => void pick('sendFiles')}
+                onDragOver={e => { if (!onSelectPaths) e.preventDefault() }}
+                onDrop={e => { if (!onSelectPaths) { e.preventDefault(); addBrowserFiles(e.dataTransfer.files) } }}>
+                <strong>{tr('Kéo thả tệp hoặc thư mục vào đây')}</strong>
+                <span>{tr('Bấm để chọn tệp, hoặc dán ảnh chụp màn hình bằng Ctrl+V')}</span>
+              </button>
+              {items.length > 0 && <FileList items={items} onRemove={id => setItems(prev => prev.filter(item => item.id !== id))} disabled={disabled} />}
+              <div className="panel-foot">
+                <div className="intro-actions">
+                  <button type="button" className="button secondary" onClick={() => void pick('sendFiles')} disabled={disabled}>{tr('Thêm tệp')}</button>
+                  <button type="button" className="button secondary" onClick={() => void pick('sendDirectory')} disabled={disabled}>{tr('Thêm thư mục')}</button>
+                </div>
+                {items.length > 1 && <button type="button" className="button compact quiet" disabled={disabled} onClick={() => setItems([])}>{tr('Bỏ hết')}</button>}
               </div>
-            </div>
+              {items.length > 0 && countJunk && (
+                <SwitchRow label={tr('Nén gọn thành một tệp ZIP')} hint={zipHint} checked={zip} disabled={disabled} onChange={setZipChoice} />
+              )}
+            </>
           )}
-
-          {errorMsg && (
-            <div className="error-alert" role="alert" style={{ marginTop: '16px' }}>
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          <div className="panel-foot">
-            <span id="selection" role="status">
-              {selectionSummary}
-            </span>
-            <button
-              type="button"
-              className="button primary"
-              id="start"
-              ref={startButtonRef}
-              disabled={items.length === 0 || busy}
-              onClick={() => void handleStart()}
-            >
-              {activeRunning ? tr('Tạo phiên gửi khác') : isMock ? tr('Tạo mã mẫu') : tr('Tạo mã')}
-              <svg className="icon" aria-hidden="true">
-                <use href="#i-arrow" />
-              </svg>
-            </button>
-          </div>
+          {errorMsg && <div className="error-alert" role="alert"><span>{errorMsg}</span></div>}
         </section>
 
-        {/* Right: Handoff Panel */}
         <section className="panel handoff" aria-labelledby="handoff-title">
-          <div className="panel-head">
-            <h2 id="handoff-title">{tr('Mã kết nối')}</h2>
-            <span className="state" id="send-state" data-ready={hasCode ? '' : undefined}>
-              {sendStateText}
-            </span>
-          </div>
-
-          <div className="handoff-diagram" aria-hidden="true">
-            <div className="endpoint origin">
-              <img src={logoMark} width="43" height="34" alt="" />
-            </div>
-            <div className="handoff-line">
-              <svg className="icon" aria-hidden="true">
-                <use href="#i-arrow" />
-              </svg>
-            </div>
-            <div className="endpoint destination">
-              <svg className="icon" aria-hidden="true">
-                <use href="#i-receive" />
-              </svg>
-            </div>
-          </div>
-
-          <div className="code-slot">
-            <output
-              id="send-code"
-              aria-label={tr('Mã kết nối')}
-              role="status"
-              data-ready={hasCode ? '' : undefined}
-            >
-              {activeCode || '— — —'}
-            </output>
-            <button
-              type="button"
-              className="icon-button"
-              id="copy"
-              aria-label={tr('Sao chép mã')}
-              title={tr('Sao chép mã')}
-              disabled={!hasCode}
-              onClick={() => void handleCopy()}
-            >
-              <svg className="icon" aria-hidden="true">
-                <use href="#i-copy" />
-              </svg>
-            </button>
-          </div>
-
-          <p className="panel-note" id="copy-status" role="status">
-            {noteText}
-          </p>
-
-          {onShareSendCode && state === 'WAITING_FOR_PEER' && hasCode && (
-            <div className="queue-actions" role="group" aria-label={tr('Chia sẻ mã qua')}>
-              <button type="button" className="button secondary" disabled={sharing} onClick={() => void handleShare('email')}>Email</button>
-              <button type="button" className="button secondary" disabled={sharing} onClick={() => void handleShare('zalo')}>Zalo</button>
-              <button type="button" className="button secondary" disabled={sharing} onClick={() => void handleShare('messenger')}>Messenger</button>
-            </div>
-          )}
-
-          {/* Transfer status and metrics during active/finished transfer */}
-          {state !== 'IDLE' && (
-            <TransferProgress
-              update={update}
-              connectionCode={connectionCode}
-              direction="send"
-              isDesktop={!isMock}
-              onCopySendCode={onCopySendCode}
-              onCancel={onCancel}
-              onReset={handleResetAll}
-            />
+          {state !== 'IDLE' ? (
+            <>
+              <div className="panel-head"><h2 id="handoff-title">{activeCode && waiting ? tr('Mã kết nối') : tr('Phiên gửi')}</h2></div>
+              {activeCode && waiting && (
+                <>
+                  <div className="code-slot">
+                    <output id="send-code" aria-label={tr('Mã kết nối')} data-ready="">{activeCode}</output>
+                    <button type="button" className="button primary compact" onClick={() => void handleCopy()}>{tr('Chép')}</button>
+                  </div>
+                  <p className="panel-note" role="status">{copyStatus || tr('Gửi mã này cho người nhận qua kênh bạn tin cậy.')}</p>
+                  <ConnectionQR code={activeCode} key={update?.transferID || activeCode}
+                    caption={tr('Quét bằng CrocCoc trên điện thoại để tự điền mã. Mã QR là bí mật, không chia sẻ công khai.')} />
+                  {onShareSendCode && state === 'WAITING_FOR_PEER' && (
+                    <div className="share-grid" role="group" aria-label={tr('Chia sẻ mã qua')}>
+                      <button type="button" className="button secondary" disabled={sharing} onClick={() => void handleShare('email')}>Email</button>
+                      <button type="button" className="button secondary" disabled={sharing} onClick={() => void handleShare('zalo')}>Zalo</button>
+                      <button type="button" className="button secondary" disabled={sharing} onClick={() => void handleShare('messenger')}>Messenger</button>
+                    </div>
+                  )}
+                </>
+              )}
+              <TransferProgress update={update} connectionCode={connectionCode} direction="send" isDesktop={!isMock} hideQR
+                onCopySendCode={onCopySendCode} onCancel={onCancel} onReset={resetAll} />
+              {isRunning(state) && (
+                <button type="button" className="button secondary block" onClick={resetAll}>{tr('Gửi mục khác trong lúc chờ')}</button>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="panel-head"><h2 id="handoff-title">{tr('Gửi tới')}</h2></div>
+              {targets.length === 0 ? (
+                <p className="panel-note">
+                  {tr('Chưa có thiết bị ghép đôi.')}{' '}
+                  <button type="button" className="link-btn" onClick={onOpenPairing}>{tr('Ghép đôi thiết bị')}</button>
+                </p>
+              ) : (
+                <>
+                  <ul className="recipient-list">
+                    {targets.map(device => {
+                      const picked = chosen.includes(device.deviceID)
+                      return (
+                        <li key={device.deviceID}>
+                          <label className="recipient" data-picked={picked ? '' : undefined}>
+                            <input type="checkbox" checked={picked} disabled={disabled || (mode === 'text' && !device.online)}
+                              onChange={() => setChosen(prev => picked ? prev.filter(id => id !== device.deviceID) : [...prev, device.deviceID])} />
+                            <DeviceIcon device={device} />
+                            <span className="recipient-text">
+                              <strong>{device.displayName}</strong>
+                              <small>{deviceStatus(device)}</small>
+                            </span>
+                          </label>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                  <button type="button" className="button primary block" disabled={disabled || !hasContent || recipients.length === 0} onClick={() => void start(true)}>
+                    {starting ? tr('Đang chuẩn bị…')
+                      : recipients.length === 1 ? tr(`Gửi tới ${recipients[0].displayName}`)
+                        : recipients.length > 1 ? tr(`Gửi tới ${recipients.length} thiết bị`) : tr('Chọn thiết bị nhận')}
+                  </button>
+                  {mode === 'files' && recipients.some(device => !device.online) && (
+                    <p className="panel-note">{tr('Thiết bị ngoại tuyến sẽ nhận khi trực tuyến trở lại, trong vòng 7 ngày.')}</p>
+                  )}
+                  <div className="or-line"><span>{tr('hoặc')}</span></div>
+                </>
+              )}
+              <button type="button" className={`button block ${targets.length === 0 ? 'primary' : 'secondary'}`} disabled={disabled || !hasContent} onClick={() => void start(false)}>
+                {starting && recipients.length === 0 ? tr('Đang chuẩn bị…') : tr('Tạo mã cho người khác')}
+              </button>
+              <p className="panel-note">{tr('Người nhận nhập mã hoặc quét QR. Dữ liệu được mã hóa đầu cuối.')}</p>
+            </>
           )}
         </section>
       </div>

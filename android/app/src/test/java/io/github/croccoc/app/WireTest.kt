@@ -52,6 +52,34 @@ class WireTest {
     }
 
     @Test
+    fun rejectsAmbiguousOrUnsafeManifestPaths() {
+        val file = Entry("a/b", false, 3)
+        assertFalse(Wire.matchesOffer(listOf(file, file), listOf(file)))
+        assertFalse(Wire.matchesOffer(listOf(file), listOf(file, file)))
+        val caseCollision = listOf(Entry("A.txt", false, 3), Entry("a.TXT", false, 4))
+        assertFalse(Wire.matchesOffer(caseCollision, caseCollision))
+        for (path in listOf("../b", "/b", "a//b", "a/./b", "a\\b", "C:/drive", "a:stream", "CON", "dir/NUL.txt", "name.", "name ", "control\u0001char")) {
+            val unsafe = listOf(Entry(path, false, 3))
+            assertFalse("unsafe path accepted: ${path.toList().map { it.code }}", Wire.matchesOffer(unsafe, unsafe))
+        }
+        val negative = listOf(file.copy(size = -1))
+        assertFalse(Wire.matchesOffer(negative, negative))
+    }
+
+    @Test
+    fun rejectsFileAsAncestorAndNullPath() {
+        val parent = Entry("a", false, 3)
+        val child = Entry("a/b/c", false, 1)
+        val conflict = listOf(parent, child)
+        assertFalse(Wire.matchesOffer(conflict, conflict))
+        assertFalse(Wire.matchesOffer(conflict.reversed(), conflict.reversed()))
+        val nullPath = listOf(Entry("a\u0000b", false, 1))
+        assertFalse(Wire.matchesOffer(nullPath, nullPath))
+        val siblings = listOf(parent, Entry("ab/c", false, 1))
+        assertTrue(Wire.matchesOffer(siblings, siblings))
+    }
+
+    @Test
     fun stagedTreeMustMatchTheOffer() {
         val offered = listOf(Entry("t/a", false, 3), Entry("t/empty", true, 0))
         val good = listOf(Entry("t", true, 0), Entry("t/a", false, 3), Entry("t/empty", true, 0))

@@ -21,7 +21,14 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** Something the user chose to send. Text shared by another app has no Uri. */
-data class Source(val name: String, val uri: Uri? = null, val folder: Boolean = false, val text: String? = null)
+data class Source(
+    val name: String,
+    val uri: Uri? = null,
+    val folder: Boolean = false,
+    val text: String? = null,
+    /** A copy in private storage, kept for the queue. */
+    val path: String? = null,
+)
 
 /** Copies chosen content into private storage and publishes received files. */
 object Files {
@@ -87,6 +94,7 @@ object Files {
             val target = unique(outbox, source.name)
             when {
                 source.text != null -> target.writeText(source.text)
+                source.path != null -> if (!File(source.path).copyRecursively(target)) throw IOException("unreadable")
                 source.folder -> copyTree(source.uri!!, DocumentsContract.getTreeDocumentId(source.uri), target)
                 else -> copy(source.uri!!, target)
             }
@@ -95,16 +103,52 @@ object Files {
     }
 
     /**
-     * Copies the verified staging tree into a new Downloads folder. A new folder
-     * per transfer keeps names and structure without touching existing files.
-     * Empty folders cannot be created through MediaStore and are not kept.
+     * Copies the verified staging tree into a Downloads folder honoring collisionPolicy
+     * and returns the folder used. Existing files are never overwritten: "rename" adds a
+     * number, "reject" fails. With [shared] the folder may exist already and only the
+     * received items in it are renamed.
      */
-    fun publish(context: Context, staging: File, folder: String) {
+    fun publish(
+        context: Context,
+        staging: File,
+        folder: String,
+        collisionPolicy: String = COLLISION_RENAME,
+        shared: Boolean = false,
+    ): String {
+        fun exists(selection: String, vararg values: String): Boolean {
+            val probe = context.contentResolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.MediaColumns._ID), selection, values, null,
+            )
+            return probe?.use { it.moveToFirst() } == true
+        }
+        fun folderExists(candidate: String) = exists("${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", "Download/$candidate/%")
+        fun freeFolder(wanted: String): String {
+            if (!folderExists(wanted)) return wanted
+            if (collisionPolicy == COLLISION_REJECT) throw IOException("destination exists")
+            return (1 until 10_000).asSequence().map { "$wanted ($it)" }.first { !folderExists(it) }
+        }
+        val resolvedFolder = if (shared) folder else freeFolder(folder)
+        val renamed = mutableMapOf<String, String>()
+        if (shared) {
+            staging.listFiles().orEmpty().forEach { root ->
+                if (root.isDirectory) {
+                    renamed[root.name] = freeFolder("$folder/${root.name}").removePrefix("$folder/")
+                } else if (collisionPolicy == COLLISION_REJECT && exists(
+                        "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                        "Download/$folder/", root.name,
+                    )
+                ) {
+                    throw IOException("destination exists")
+                }
+            }
+        }
         val created = mutableListOf<Uri>()
         try {
             staging.walkTopDown().filter { it.isFile }.forEach { file ->
-                val parent = file.parentFile!!.relativeTo(staging).invariantSeparatorsPath
-                val relative = listOf("Download", folder, parent).filter { it.isNotEmpty() }.joinToString("/")
+                val inside = file.parentFile!!.relativeTo(staging).invariantSeparatorsPath
+                val root = inside.substringBefore('/')
+                val parent = (renamed[root] ?: root) + inside.removePrefix(root)
+                val relative = listOf("Download", resolvedFolder, parent).filter { it.isNotEmpty() }.joinToString("/")
                 val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
                     ?: "application/octet-stream"
                 val values = ContentValues().apply {
@@ -126,6 +170,7 @@ object Files {
             created.forEach { runCatching { context.contentResolver.delete(it, null, null) } }
             throw error
         }
+        return resolvedFolder
     }
 }
 
@@ -161,11 +206,15 @@ class Settings(context: Context) {
         }
     }.getOrDefault(emptyList())
 
-    fun addHistory(item: HistoryItem) {
+    fun addHistory(item: HistoryItem, maxItems: Int = 100, retentionDays: Int = 30) {
+        val cutoff = System.currentTimeMillis() - retentionDays.coerceIn(1, 365).toLong() * 86_400_000L
         val array = JSONArray()
-        (listOf(item) + history()).take(100).forEach {
-            array.put(JSONObject().put("at", it.at).put("sent", it.sent).put("phase", it.phase))
-        }
+        (listOf(item) + history())
+            .filter { it.at >= cutoff }
+            .take(maxItems.coerceIn(1, 500))
+            .forEach {
+                array.put(JSONObject().put("at", it.at).put("sent", it.sent).put("phase", it.phase))
+            }
         prefs.edit().putString("history", array.toString()).apply()
     }
 

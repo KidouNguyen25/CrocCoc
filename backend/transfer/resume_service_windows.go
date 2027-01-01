@@ -28,6 +28,9 @@ func (s *engineService) persistResumeMetadata(session *engineSession, metadata R
 		!validResumeHex(metadata.PeerHint, 32) {
 		return ErrResumeCheckpoint
 	}
+	if session.notResumable {
+		return nil
+	}
 	session.resumeMu.Lock()
 	defer session.resumeMu.Unlock()
 
@@ -99,14 +102,22 @@ func (s *engineService) persistResumeBlock(session *engineSession, path string, 
 	if s == nil || session == nil || blockIndex < 0 {
 		return ErrResumeCheckpoint
 	}
+	if session.notResumable {
+		return nil
+	}
 	session.resumeMu.Lock()
 	defer session.resumeMu.Unlock()
 
 	s.mu.Lock()
-	if s.sessions[session.id] != session ||
-		session.resumeCheckpoint == nil || session.resumeData == nil || session.stage == nil {
+	if s.sessions[session.id] != session || session.resumeData == nil || session.stage == nil {
 		s.mu.Unlock()
 		return ErrResumeCheckpoint
+	}
+	// A phone has no machine id, so the worker reports no resume metadata and
+	// this session has no checkpoint. It transfers normally but cannot resume.
+	if session.resumeCheckpoint == nil {
+		s.mu.Unlock()
+		return nil
 	}
 	checkpoint := cloneResumeCheckpoint(*session.resumeCheckpoint)
 	data := cloneResumeSessionData(*session.resumeData)

@@ -8,9 +8,11 @@ interface Props {
   getSettings: () => Promise<RelayConfiguration>
   saveSettings: (mode: 'default' | 'private', address: string, password: string) => Promise<void>
   onSaved: () => void
+  lanToggle?: React.ReactNode
+  p2pToggle?: React.ReactNode
 }
 
-export function RelaySettings({busy, getSettings, saveSettings, onSaved}: Props) {
+export function RelaySettings({ busy, getSettings, saveSettings, onSaved, lanToggle, p2pToggle }: Props) {
   const [settings, setSettings] = useState<RelayConfiguration>()
   const [mode, setMode] = useState<'default' | 'private'>('default')
   const [address, setAddress] = useState('')
@@ -52,38 +54,67 @@ export function RelaySettings({busy, getSettings, saveSettings, onSaved}: Props)
   }
 
   return (
-    <form className="relay-settings" onSubmit={e => void submit(e)} autoComplete="off">
-      <h3>{tr('Máy chủ relay')}</h3>
-      <p className="panel-note">{tr('Hai thiết bị phải sử dụng relay tương thích. Không tự chuyển sang máy chủ công cộng khi relay riêng lỗi.')}</p>
-      {settings?.locked && <p className="panel-note">{tr('Cấu hình đang bị khóa bởi biến môi trường hoặc nền tảng không hỗ trợ kho bí mật.')}</p>}
-      <label className="relay-field">
-        <span>{tr('Chế độ kết nối')}</span>
-        <select disabled={disabled} value={mode} onChange={e => {
-          setMode(e.target.value === 'private' ? 'private' : 'default')
-          setPassword('')
-        }}>
-          <option value="default">{tr('Relay công cộng mặc định')}</option>
-          <option value="private">{tr('Relay riêng')}</option>
-        </select>
-      </label>
-      {mode === 'private' && (
-        <>
-          <label className="relay-field">
-            <span>{tr('Địa chỉ host:port')}</span>
-            <input value={address} onChange={e => setAddress(e.target.value)} disabled={disabled} required maxLength={255} placeholder="relay.example.com:9009"/>
-          </label>
-          <label className="relay-field">
-            <span>{tr('Mật khẩu relay')}</span>
-            <input type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} disabled={disabled} required maxLength={128} placeholder={tr('Nhập lại khi lưu cấu hình')}/>
-          </label>
-          {passwordTooLong && <p role="alert" className="panel-note">{tr('Mật khẩu tối đa 128 byte UTF-8.')}</p>}
-          <p className="panel-note">{tr('Mật khẩu được lưu trong Windows Credential Manager, không lưu trong lịch sử hay localStorage.')}</p>
-        </>
-      )}
-      <button className="button secondary" type="submit" disabled={disabled || (mode === 'private' && (!address.trim() || !password || passwordTooLong))}>
-        {saving ? tr('Đang lưu...') : tr('Lưu cấu hình relay')}
-      </button>
-      <p className="panel-note" role="status">{message}</p>
-    </form>
+    <section className="panel" aria-labelledby="relay-settings-title">
+      <div className="panel-head">
+        <h2 id="relay-settings-title">{tr('Kết nối & Máy chủ Relay')}</h2>
+        <span className={`pill pill-round ${mode === 'default' ? 'pill-leaf' : 'pill-amber'}`}>
+          {mode === 'private' ? tr('Relay riêng') : tr('Công cộng')}
+        </span>
+      </div>
+      <form className="relay-settings" onSubmit={e => void submit(e)} autoComplete="off">
+        <div className="segmented seg-leaf seg-full" role="group" aria-label={tr('Chế độ kết nối')}>
+          <button
+            type="button"
+            className={mode === 'default' ? 'active' : ''}
+            aria-pressed={mode === 'default'}
+            disabled={disabled}
+            onClick={() => {
+              setMode('default')
+              setPassword('')
+            }}
+          >
+            {tr('Công cộng mặc định')}
+          </button>
+          <button
+            type="button"
+            className={mode === 'private' ? 'active' : ''}
+            aria-pressed={mode === 'private'}
+            disabled={disabled}
+            onClick={() => setMode('private')}
+          >
+            {tr('Relay riêng')}
+          </button>
+        </div>
+
+        {lanToggle}
+        {p2pToggle}
+
+        {settings?.locked && <p className="panel-note" style={{ margin: 0 }}>{tr('Cấu hình đang bị khóa bởi biến môi trường hoặc nền tảng không hỗ trợ kho bí mật.')}</p>}
+
+        {mode === 'private' && (
+          <>
+            <label className="relay-field">
+              <span>{tr('Địa chỉ host:port')}</span>
+              <input value={address} onChange={e => setAddress(e.target.value)} disabled={disabled} required maxLength={255} placeholder="relay.example.com:9009" />
+            </label>
+            <label className="relay-field">
+              <span>{tr('Mật khẩu relay')}</span>
+              <input type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} disabled={disabled} required maxLength={128} placeholder={tr('Nhập lại khi lưu cấu hình')} />
+            </label>
+            {passwordTooLong && <p role="alert" className="panel-note" style={{ margin: 0 }}>{tr('Mật khẩu tối đa 128 byte UTF-8.')}</p>}
+          </>
+        )}
+
+        <div className="alert-actions">
+          <button className="button secondary" type="submit" disabled={disabled || (mode === 'private' && (!address.trim() || !password || passwordTooLong))}>
+            {saving ? tr('Đang lưu...') : tr('Lưu cấu hình relay')}
+          </button>
+        </div>
+        <p className="panel-note" style={{ margin: 0 }}>
+          {tr('Mật khẩu được lưu trong Windows Credential Manager, không lưu trong lịch sử hay localStorage.')} {tr('Hai thiết bị phải sử dụng relay tương thích. Không tự chuyển sang máy chủ công cộng khi relay riêng lỗi.')}
+        </p>
+        {message && <p className="panel-note" role="status" style={{ margin: 0 }}>{message}</p>}
+      </form>
+    </section>
   )
 }

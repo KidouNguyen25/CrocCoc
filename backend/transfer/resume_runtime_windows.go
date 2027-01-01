@@ -22,8 +22,7 @@ func (s *engineService) beginResumePreflight() (context.Context, context.CancelF
 	if s.shuttingDown || s.worker == nil || s.workerPin == nil {
 		return nil, nil, ErrWorkerUnavailable
 	}
-	if s.preflightCount >= DefaultMaxConcurrentTransfers ||
-		len(s.sessions)+s.preflightCount >= DefaultMaxConcurrentTransfers {
+	if s.atCapacityLocked() {
 		return nil, nil, ErrBusy
 	}
 	if s.preflightCount == 0 {
@@ -141,6 +140,7 @@ func (s *engineService) ResumeTransfer(transferID string) (string, error) {
 			}
 			return "", err
 		}
+		lease.renameTaken = s.policy().CollisionPolicy == CollisionRename
 		entries, freezeErr := freezeNativeManifest(data.Manifest)
 		if freezeErr != nil {
 			_ = stage.Close()
@@ -220,7 +220,7 @@ func (s *engineService) ResumeTransfer(transferID string) (string, error) {
 	}
 	resourcePaths := data.SourcePaths
 	if data.Role == ResumeRoleReceive {
-		resourcePaths = []string{data.DestinationPath}
+		resourcePaths = []string{s.receiveLockPath(transferID, data.DestinationPath)}
 	}
 	if err := s.acquireResourceLocksLocked(transferID, resourcePaths); err != nil {
 		s.coordinator.Discard(transferID)

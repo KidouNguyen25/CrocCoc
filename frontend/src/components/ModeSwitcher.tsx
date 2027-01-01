@@ -1,39 +1,43 @@
 import { tr } from '../i18n.ts'
-export type AppRoute = 'gui' | 'nhan' | 'phien' | 'engine'
+import type { VisibilityMode } from '../transfer.ts'
+
+export type AppRoute = 'home' | 'gui' | 'nhan' | 'phien' | 'tin-cay' | 'engine'
 
 export interface SidebarRailProps {
   activeRoute: AppRoute
   onRouteChange: (route: AppRoute) => void
-  blockedRoute?: AppRoute
-  isDesktop?: boolean
-  isMock?: boolean
+  isMock: boolean
   crocAvailable?: boolean
-  relayLabel?: string
+  visibility?: VisibilityMode
+  lanEnabled?: boolean
+  activeCount: number
+  queueCount: number
+  version: string
 }
 
 export function SidebarRail({
-  activeRoute,
-  onRouteChange,
-  blockedRoute,
-  isDesktop = false,
-  isMock = true,
-  crocAvailable = false,
-  relayLabel,
+  activeRoute, onRouteChange, isMock, crocAvailable = false, visibility = 'everyone', lanEnabled = false, activeCount, queueCount, version,
 }: SidebarRailProps) {
   const routes: { id: AppRoute; label: string; iconId: string }[] = [
+    { id: 'home', label: tr('Trang chủ'), iconId: 'i-home' },
     { id: 'gui', label: tr('Gửi tệp'), iconId: 'i-send' },
     { id: 'nhan', label: tr('Nhận tệp'), iconId: 'i-receive' },
-    { id: 'phien', label: tr('Phiên truyền'), iconId: 'i-history' },
-    { id: 'engine', label: 'Croc engine', iconId: 'i-engine' },
+    { id: 'tin-cay', label: tr('Thiết bị'), iconId: 'i-laptop' },
+    { id: 'phien', label: tr('Hoạt động'), iconId: 'i-transfers' },
+    { id: 'engine', label: tr('Cài đặt'), iconId: 'i-settings' },
   ]
 
-  const footTitle = isDesktop
-    ? (isMock ? tr('Chế độ mô phỏng') : (crocAvailable ? 'Croc engine' : tr('Chưa kết nối')))
-    : tr('Chế độ mô phỏng')
-
-  const footSubtitle = isDesktop
-    ? (isMock ? tr('Đang bật mock thủ công') : (relayLabel ? relayLabel : 'Wails desktop IPC'))
-    : tr('Không kết nối backend')
+  const badgeCount = activeCount + queueCount
+  const footTitle = activeCount > 0
+    ? tr(`Đang truyền (${activeCount})`)
+    : isMock ? tr('Chế độ mô phỏng') : crocAvailable ? tr('Sẵn sàng') : tr('Chưa kết nối')
+  const footSubtitle = isMock
+    ? tr('Bản xem trước cục bộ')
+    : !lanEnabled
+      ? tr('Dò tìm trong LAN đang tắt')
+      : visibility === 'hidden'
+        ? tr('Đang ẩn với thiết bị khác')
+        : visibility === 'trusted' ? tr('Hiện với thiết bị đã ghép đôi') : tr('Hiện với mọi người trong LAN')
 
   return (
     <aside className="rail">
@@ -45,41 +49,30 @@ export function SidebarRail({
             className={activeRoute === r.id ? 'active' : ''}
             aria-current={activeRoute === r.id ? 'page' : undefined}
             onClick={() => onRouteChange(r.id)}
-            disabled={r.id === blockedRoute}
           >
             <svg className="icon" aria-hidden="true">
               <use href={`#${r.iconId}`} />
             </svg>
-            <span>{r.label}</span>
+            <span className="nav-label">{r.label}</span>
+            {r.id === 'phien' && badgeCount > 0 && (
+              <span className="nav-count">{badgeCount}</span>
+            )}
           </button>
         ))}
       </nav>
       <div className="rail-foot">
-        <span>{footTitle}</span>
+        <span className="rail-foot-status">
+          <span
+            className="rail-foot-dot"
+            data-ready={!isMock && crocAvailable && activeCount === 0 ? '' : undefined}
+            data-busy={activeCount > 0 ? '' : undefined}
+            aria-hidden="true"
+          />
+          <span>{footTitle}</span>
+        </span>
         <small>{footSubtitle}</small>
+        <small>v{version}</small>
       </div>
     </aside>
-  )
-}
-
-// Backward-compatibility export for existing ModeSwitcher interface
-export function ModeSwitcher({
-  mode,
-  onModeChange,
-  disabled,
-}: {
-  mode: 'send' | 'receive'
-  onModeChange: (mode: 'send' | 'receive') => void
-  disabled?: boolean
-}) {
-  return (
-    <SidebarRail
-      activeRoute={mode === 'send' ? 'gui' : 'nhan'}
-      onRouteChange={(r) => {
-        if (r === 'gui') onModeChange('send')
-        else if (r === 'nhan') onModeChange('receive')
-      }}
-      blockedRoute={disabled ? (mode === 'send' ? 'nhan' : 'gui') : undefined}
-    />
   )
 }

@@ -81,6 +81,30 @@ func attachWorkerJob(cmd *exec.Cmd) (*workerJob, error) {
 	return &workerJob{handle: job}, nil
 }
 
+// jobObjectNetRateControlInformation is a JOBOBJECTINFOCLASS value that
+// golang.org/x/sys/windows does not define.
+const jobObjectNetRateControlInformation = 32
+
+// jobNetRateControl is JOBOBJECT_NET_RATE_CONTROL_INFORMATION.
+type jobNetRateControl struct {
+	maxBandwidth uint64
+	controlFlags uint32
+	dscpTag      byte
+}
+
+// limitUpload caps outgoing traffic of the worker. Windows has no such limit
+// for incoming traffic.
+func (j *workerJob) limitUpload(bytesPerSecond int64) error {
+	if j == nil || j.handle == 0 || bytesPerSecond <= 0 {
+		return nil
+	}
+	const enable, maxBandwidth = 1, 2
+	info := jobNetRateControl{maxBandwidth: uint64(bytesPerSecond), controlFlags: enable | maxBandwidth}
+	_, err := windows.SetInformationJobObject(j.handle, jobObjectNetRateControlInformation,
+		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
+	return err
+}
+
 func openWorkerThread(processID uint32) (windows.Handle, error) {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
 	if err != nil {

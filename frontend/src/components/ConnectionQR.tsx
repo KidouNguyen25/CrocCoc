@@ -4,35 +4,35 @@ import { QR_QUIET_ZONE, qrMatrix, qrPath } from '../utils/qr.ts'
 
 interface ConnectionQRProps {
   code: string
+  caption?: string
+  size?: number
+  /** Show the image at once, without the button that keeps secret codes off shared screens. */
+  always?: boolean
 }
 
-/** Shows the connection code as a QR image. Hidden until the user asks, because the code is a secret. */
-export function ConnectionQR({ code }: ConnectionQRProps) {
-  const [visible, setVisible] = useState(false)
+/** Shows a connection code or a pairing text as a scannable QR image. */
+export function ConnectionQR({ code, caption, size = 184, always = false }: ConnectionQRProps) {
+  const [opened, setOpened] = useState(false)
+  const visible = always || opened
   const matrix = useMemo(() => (visible ? qrMatrix(code) : undefined), [visible, code])
-  const size = matrix ? matrix.length + QR_QUIET_ZONE * 2 : 0
+  const modules = matrix ? matrix.length + QR_QUIET_ZONE * 2 : 0
 
   return (
-    <div className="qr-box">
-      <button type="button" className="button secondary" aria-expanded={visible} onClick={() => setVisible(!visible)}>
-        {visible ? tr('Ẩn mã QR') : tr('Hiện mã QR')}
-      </button>
+    <div className="qr-card-box">
+      {!always && (
+        <button type="button" className="button secondary" aria-expanded={visible} onClick={() => setOpened(!opened)}>
+          <svg className="icon" aria-hidden="true"><use href="#i-qr" /></svg>
+          {visible ? tr('Ẩn mã QR') : tr('Hiện mã QR')}
+        </button>
+      )}
       {visible && !matrix && <p className="panel-note">{tr('Không thể tạo mã QR cho mã này.')}</p>}
       {matrix && (
         <>
-          <svg
-            className="qr-image"
-            viewBox={`0 0 ${size} ${size}`}
-            width="192"
-            height="192"
-            role="img"
-            aria-label={tr('Mã QR chứa mã kết nối')}
-            shapeRendering="crispEdges"
-          >
-            <rect width={size} height={size} fill="#ffffff" />
+          <svg className="qr-image" viewBox={`0 0 ${modules} ${modules}`} width={size} height={size} role="img" aria-label={always ? tr('Mã QR ghép đôi') : tr('Mã QR chứa mã kết nối')} shapeRendering="crispEdges">
+            <rect width={modules} height={modules} fill="#ffffff" />
             <path d={qrPath(matrix)} fill="#000000" />
           </svg>
-          <p className="panel-note">{tr('Quét bằng điện thoại để đọc mã, rồi nhập vào máy nhận. Mã QR chứa mã kết nối, đừng chia sẻ công khai.')}</p>
+          <p className="panel-note">{caption || tr('Quét bằng điện thoại để đọc mã, rồi nhập vào máy nhận. Mã QR chứa mã kết nối, đừng chia sẻ công khai.')}</p>
         </>
       )}
     </div>
